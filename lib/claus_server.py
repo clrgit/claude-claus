@@ -6,6 +6,7 @@
 # reads and writes
 import json, mimetypes, os, re, sqlite3, threading, time, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import claus_pages
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SHIM = os.path.join(HERE, 'template', 'claude-shim.js')
@@ -72,7 +73,7 @@ def handler(project, store):
         def api(self, method, parts, query):
             if not parts or not all(NAME.match(p) for p in parts) or len(parts) > 3: return self.err(400, 'bad_request')
             name = parts[0]
-            if not os.path.isdir(os.path.join(art, name)): return self.err(404, 'not_found')
+            if not os.path.isdir(os.path.join(art, name)) and not claus_pages.source(project, name): return self.err(404, 'not_found')
             if len(parts) == 1: return self.send(200, {'name': name, 'comments': 'anonymous', 'version': store.version(name)})
             if len(parts) == 2:
                 if method != 'GET': return self.err(405, 'bad_request')
@@ -92,14 +93,21 @@ def handler(project, store):
             if method == 'HEAD': method = 'GET'
             if parts[:1] == ['_api']: return self.api(method, parts[1:], urllib.parse.parse_qs(u.query))
             if method != 'GET': return self.err(405, 'bad_request')
+            if parts[:1] == ['_session'] and len(parts) == 2 and claus_pages.source(project, parts[1]):
+                return self.send(200, claus_pages.session(project, parts[1]))
             if path == '/_shim/claude-shim.js': return self.send(200, open(SHIM, 'rb').read(), 'text/javascript')
             if not parts or parts == ['artifacts.html']:
-                rows = ''.join('<li><a href="/%s/">%s</a></li>' % (n, n) for n in sorted(os.listdir(art))
-                               if os.path.isfile(os.path.join(art, n, 'index.html')))
+                listed = set(claus_pages.names(project)) | set(n for n in (os.listdir(art) if os.path.isdir(art) else [])
+                                                               if os.path.isfile(os.path.join(art, n, 'index.html')))
+                rows = ''.join('<li><a href="/%s/">%s</a></li>' % (n, n) for n in sorted(listed))
                 return self.send(200, '<!doctype html><meta charset="utf-8"><title>claus</title><body style="font:16px sans-serif;margin:2rem">'
                                       '<h1>Pages of %s</h1><ul>%s</ul>' % (os.path.basename(project), rows), 'text/html')
             if any(p.startswith('.') for p in parts) or not NAME.match(parts[0]): return self.err(404, 'not_found')
             if len(parts) == 1 and not path.endswith('/'): return self.send(301, b'', 'text/plain', [('Location', path + '/')])
+            src = claus_pages.source(project, parts[0])
+            if src and (len(parts) == 1 or parts[1:] == ['index.html']):
+                return self.send(200, wrap(parts[0], claus_pages.render(project, parts[0])), 'text/html',
+                                 [('Last-Modified', self.date_time_string(claus_pages.mtime(src)))])
             f = os.path.join(art, *parts) if len(parts) > 1 else os.path.join(art, parts[0], 'index.html')
             if not os.path.isfile(f): return self.err(404, 'not_found')
             if len(parts) == 1 or parts[1:] == ['index.html']:

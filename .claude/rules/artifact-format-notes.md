@@ -96,8 +96,11 @@ minute. None of these scripts is in the repository
   `<b>Suggestions</b> Text` (the user, 2026-11-26)
 - A page has the Claude section with Session and Activity from its first
   version (the user, 2026-11-26: "I also miss the CLAUDE section")
-- The page claude-claus is built by `python3 tasks/main/page/build.py` from
-  `tasks/main/page/body.html`; comments are read and answered with
+- The page claude-claus is `tasks/main/pages/claude-claus/` (section
+  files) and is rendered by the server; `template/review.html` is the
+  shared look and script (it was `artifacts/styles/prick-review.html`),
+  `template/claude-section.html` the Claude section, which the page fills
+  from `/_session/NAME`. Comments are read and answered with
   `bin/claus -p claude-claus comments` and `answer`
 - A page has a mode selector in the bottom left corner, Live or Manual
   (the user, 2026-11-26: "a mode selector between a "live" mode where
@@ -115,8 +118,35 @@ minute. None of these scripts is in the repository
   after `released` while the mode is manual. Ticked patches are not held
   back yet. It is one line, "Live, Manual, Sync": the mode in bold, Sync
   grey in live mode and followed by "(↓N, ↑M)" in manual mode, N the
-  changes on the server not shown and M the comments not handed to Claude
+  changes on the server not shown and M the comments not handed to Claude;
+  a count of zero is left out, and the brackets with it when both are, and
+  the arrows are larger than the text
   (the user, 2026-11-26: "The selector should be one line"). It is a
   `nav#sync-bar`, placed in line with the menu,
   written by a script of its own in `styles/prick-review.html` before the
   comment script
+- A suggestion (`.sug`, `.rec`, also "Recommended") is a yes/no proposition
+  and has the two circles of a yes/no question in place of the check mark
+  that closed it (the user, 2026-11-26: '"Suggestions Watch the largest
+  cont" is a yes/no proposition and should also have these checkmarks').
+  Yes means do it; no greys the suggestion as closing did. The answer is a
+  comment on the suggestion with `choice`, so a session finds it with the
+  other comments and acts on a yes. The collection `marks` is only read,
+  for suggestions closed the old way. This replaces "Closing a suggestion"
+  of the rule file in this project
+- A paragraph of an answer that needs the user's input has at least a
+  question mark (the user, 2026-11-26: "Paragraphs should have at least a
+  question mark if they require user-input"): put its number in `asks`
+  (`claus answer ID --asks N`), also when it is a proposal and not worded
+  as a question, and in `yesno` when yes or no answers it. Check every
+  answer for this before sending it
+- The mode selector is three links on one line, "Live, Sync, Send" (the
+  user, 2026-11-26; it replaces "Live, Manual, Sync" above). In live mode
+  Live is bold and Sync and Send are in the regular type without counts.
+  A click on Sync or on Send enters manual mode; then those two are bold
+  and Live is regular. In manual mode Sync hands the comments to Claude
+  and takes in what has changed on the server, and shows "(↓N, ↑M)"; Send
+  only hands the comments to Claude, the page stands still, and shows
+  "(↑M)". A count of zero is left out. That both are bold in manual mode,
+  and that the click that enters manual mode does nothing else, is the
+  session's reading

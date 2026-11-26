@@ -169,7 +169,7 @@
   .cm-wing.yes.on { background: var(--ok); border-color: var(--ok); color: var(--paper) }
   .cm-wing.no.on { background: var(--part); border-color: var(--part); color: var(--paper) }
   /* a suggestion can be closed: it is greyed and cut to its first lines until the mouse is over it */
-  .cm-close { float: right; margin: 0 0 6px 12px }
+  .cm-yn { float: right; margin: 0 0 6px 12px; display: inline-flex }
   .closed-sug { opacity: .55 }
   .closed-sug:not(:hover) { max-height: 3.2em; overflow: hidden }
   nav a.waiting { border-left-color: var(--part) }
@@ -179,15 +179,15 @@
   nav a .cnt { float: right; margin: 0; color: var(--accent) }
   .chip[title] { cursor: help }
   /* the mode selector in the bottom left corner, one line in line with the menu and in the type of its entries:
-     "Live, Manual, Sync", the mode in bold, Sync grey in live mode and followed by its counts in manual mode */
+     "Live, Sync, Send": Live in bold in live mode, Sync and Send in bold, with their counts, in manual mode */
   nav#sync-bar { position: fixed; top: auto; bottom: 14px; left: 16px; width: 210px; z-index: 20; background: var(--bg);
                  padding: 4px 8px 4px 10px; border-left: 0; white-space: nowrap; color: var(--muted) }
   nav#sync-bar a { display: inline; padding: 0; border: 0; color: var(--ink) }
   nav#sync-bar a:hover { color: var(--accent) }
   nav#sync-bar a.on { font-weight: 700 }
-  nav#sync-bar a.off { color: var(--muted); opacity: .6; cursor: default }
   nav#sync-bar .n { font: 12px var(--mono); color: var(--muted) }
   nav#sync-bar .n.wait { color: var(--part); font-weight: 600 }
+  nav#sync-bar .n .ar { font: 700 17px/1 var(--sans); vertical-align: -1px; margin-right: 1px }
 </style>
 
 <div class="wrap">
@@ -349,47 +349,68 @@
     });
   }
 
-  function put(m) {
+  // Hand the comments to Claude: the time of now is the mark up to which a
+  // session is given them
+  function release(m) {
     mode = m; released = new Date().toISOString();
     if (state) state.set({ mode: mode, released: released });
+    show();
+  }
+  // Take in what has changed on the server: a new version of the page, or
+  // the documents that were held back
+  function takeIn() {
     return look().then(function () {
       if (newer && !typing()) { location.reload(); return; }
       passFrom = Date.now(); passTo = passFrom + 9500;   // two polls of the store
+      window.dispatchEvent(new Event('claus-sync'));
       subs.forEach(function (s) { if (s.held) { s.shown = s.heldSig; s.shownMap = byId(s.held); s.next(s.held); s.held = null; } });
       show();
     });
   }
 
+  // Three links on one line: Live, Sync, Send. In live mode Live is bold and
+  // the other two have no counts. A click on Sync or Send enters manual mode,
+  // in which those two are bold: Sync hands the comments to Claude and takes
+  // in what has changed on the server, and shows both counts; Send only hands
+  // the comments to Claude, the page stands still, and shows the count of them
   var bar = document.createElement('nav'); bar.id = 'sync-bar';
   function link(text) {
-    var a = document.createElement('a');
-    a.href = '#'; a.textContent = text;
+    var a = document.createElement('a'), n = document.createElement('span');
+    a.href = '#'; a.textContent = text; n.className = 'n';
+    if (bar.firstChild) bar.appendChild(document.createTextNode(', '));
+    bar.appendChild(a); bar.appendChild(n);
+    a.n = n;
     return a;
   }
-  var bl = link('Live'), bm = link('Manual'), bs = link('Sync'), counts = document.createElement('span');
-  counts.className = 'n';
-  bar.appendChild(bl); bar.appendChild(document.createTextNode(', '));
-  bar.appendChild(bm); bar.appendChild(document.createTextNode(', '));
-  bar.appendChild(bs); bar.appendChild(counts);
-  bl.title = 'Live: your comments go on to Claude at once, and what changes on the server is shown as it arrives';
-  bm.title = 'Manual: your comments are saved but not handed to Claude, and the page stands still, until you press Sync';
+  var bl = link('Live'), by = link('Sync'), bn = link('Send');
+  function arrows(el, down, up) {
+    var parts = [];
+    if (down) parts.push('<span class="ar">↓</span>' + down);
+    if (up) parts.push('<span class="ar">↑</span>' + up);
+    el.innerHTML = parts.length ? ' (' + parts.join(', ') + ')' : '';
+    el.className = parts.length ? 'n wait' : 'n';
+  }
   function show() {
-    var manual = mode === 'manual', up = waiting(), down = incoming();
-    bl.className = manual ? '' : 'on'; bm.className = manual ? 'on' : '';
-    bs.className = manual ? '' : 'off';
-    counts.className = manual && (up || down) ? 'n wait' : 'n';
-    counts.textContent = manual ? ' (↓' + down + ', ↑' + up + ')' : '';
-    counts.title = manual ? down + ' change' + (down === 1 ? '' : 's') + ' on the server not shown here, ' + up + ' comment' + (up === 1 ? '' : 's') + ' of yours not handed to Claude' : '';
-    bs.title = manual ? 'Hand your comments to Claude and take in what has changed on the server' : 'Nothing to sync in live mode';
+    var manual = mode === 'manual', up = manual ? waiting() : 0, down = manual ? incoming() : 0;
+    bar.dataset.mode = mode;
+    bl.className = manual ? '' : 'on'; by.className = bn.className = manual ? 'on' : '';
+    arrows(by.n, down, up); arrows(bn.n, 0, up);
+    bl.title = manual ? 'Go live: your comments go on to Claude at once, and what changes on the server is shown as it arrives'
+                      : 'Live: your comments go on to Claude at once, and what changes on the server is shown as it arrives';
+    by.title = manual ? 'Hand your comments to Claude and take in what has changed on the server: ' + down + ' change' + (down === 1 ? '' : 's') +
+                        ' on the server not shown here, ' + up + ' comment' + (up === 1 ? '' : 's') + ' of yours not handed to Claude'
+                      : 'Leave live mode: from then on nothing goes to Claude and nothing is taken in until you press Sync or Send';
+    bn.title = manual ? 'Hand your comments to Claude and leave the page as it stands: ' + up + ' comment' + (up === 1 ? '' : 's') + ' of yours not handed to Claude'
+                      : 'Leave live mode: from then on nothing goes to Claude and nothing is taken in until you press Sync or Send';
   }
   // in line with the menu
   function place() {
     var nav = document.querySelector('.wrap > nav'), r = nav && nav.getBoundingClientRect();
     if (r && r.width) { bar.style.left = r.left + 'px'; bar.style.width = r.width + 'px'; }
   }
-  bl.onclick = function (ev) { ev.preventDefault(); if (mode !== 'live') put('live'); };
-  bm.onclick = function (ev) { ev.preventDefault(); if (mode !== 'manual') put('manual'); };
-  bs.onclick = function (ev) { ev.preventDefault(); if (mode === 'manual') put('manual'); };
+  bl.onclick = function (ev) { ev.preventDefault(); if (mode !== 'live') { release('live'); takeIn(); } };
+  by.onclick = function (ev) { ev.preventDefault(); var was = mode; release('manual'); if (was === 'manual') takeIn(); };
+  bn.onclick = function (ev) { ev.preventDefault(); release('manual'); };
   document.body.appendChild(bar);
   place(); window.addEventListener('resize', place);
   show();
@@ -498,29 +519,35 @@
   var SUGGESTIONS = '.rec, .sug';
   var marks = {}, markCol = null, closers = {}, LSM = 'marks:' + NAME;
 
+  // A suggestion is a proposition to be answered by yes or no: it has the two
+  // circles of a yes/no question, the check mark for "do it" and the minus for
+  // "not now". The answer is kept as a comment on the suggestion with the
+  // text "Yes" or "No" and the field `choice`, so the session reads it like
+  // any other comment and acts on a yes. A suggestion answered by no is
+  // greyed and cut short, and shown in full while the mouse is over it
   function closable(e, id) {
-    var w = check(false, '');
-    w.className = 'cm-wing cm-close';
-    e.insertBefore(w, e.firstChild);
-    closers[id] = { e: e, w: w, label: textOf(e).slice(0, 90) };
-    w.onclick = function () { mark(id, !(marks[id] && marks[id].closed)); };
+    var box = el('span', 'cm-yn'), yes = check(false, ''), no = check(false, '');
+    yes.className += ' yes'; no.className += ' no';
+    no.innerHTML = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M3.5 8h9" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>';
+    box.appendChild(yes); box.appendChild(no);
+    e.insertBefore(box, e.firstChild);
+    closers[id] = { e: e, yes: yes, no: no };
+    yes.onclick = function (ev) { ev.stopPropagation(); choose(id, 'yes'); };
+    no.onclick = function (ev) { ev.stopPropagation(); choose(id, 'no'); };
   }
 
-  function mark(id, on) {
-    marks[id] = { item: id, label: closers[id].label, closed: on ? new Date().toISOString() : null };
-    if (markCol) markCol.doc(id.replace(/[^\w-]/g, '-')).set(marks[id]);
-    else try { localStorage.setItem(LSM, JSON.stringify(marks)); } catch (e) {}
-    showMarks();
-  }
-
+  // `marks` is the older store of closed suggestions; one closed there is
+  // shown as answered by no
   function showMarks() {
     Object.keys(closers).forEach(function (id) {
-      var on = !!(marks[id] && marks[id].closed), c = closers[id];
-      c.e.classList.toggle('closed-sug', on);
-      c.w.className = on ? 'cm-wing cm-close on' : 'cm-wing cm-close';
-      c.w.title = on ? 'Closed. Click to open the suggestion again'
-                     : 'Close this suggestion: it is read and not wanted as a change now';
-      c.w.setAttribute('aria-label', c.w.title);
+      var c = closers[id], pick = choice(id), old = !!(marks[id] && marks[id].closed);
+      var yes = !!pick && pick.value === 'yes', no = (!!pick && pick.value === 'no') || (!pick && old);
+      c.e.classList.toggle('closed-sug', no);
+      c.yes.className = yes ? 'cm-wing yes on' : 'cm-wing yes';
+      c.no.className = no ? 'cm-wing no on' : 'cm-wing no';
+      c.yes.title = yes ? 'You answered yes: do it. Click to take it back' : 'Yes: do it';
+      c.no.title = no ? 'You answered no. Click to take it back' : 'No: not now';
+      c.yes.setAttribute('aria-label', c.yes.title); c.no.setAttribute('aria-label', c.no.title);
     });
   }
 
@@ -1069,6 +1096,7 @@
       fill({ box: box, quote: true }, lost[s], by);
       show(box, true);
     });
+    showMarks();
     Array.prototype.forEach.call(document.querySelectorAll('nav a'), function (a) {
       var id = (a.getAttribute('href') || '').slice(1);
       Array.prototype.forEach.call(a.querySelectorAll('.cnt, .wait'), function (x) { x.remove(); });
