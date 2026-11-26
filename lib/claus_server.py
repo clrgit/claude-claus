@@ -3,8 +3,14 @@
 # host, with a document store behind /_api/NAME/COLLECTION[/ID] that the
 # page reaches through window.claude.use('db'). The store is the SQLite file
 # .claus/store.db of the project. No security: anyone who reaches the port
-# reads and writes
-import json, mimetypes, os, re, sqlite3, threading, time, urllib.parse
+# reads and writes. A write to the store also logs the subscription's usage
+# figures (claude -p /usage) to .claus/usage.log when the last entry is older
+# than USAGE_EVERY; GET /_usage shows the log. When comments are released on
+# the pages of a task and no claus wait or channel of the task has polled
+# GET /_held for HELD seconds (claus wait after it has printed comments: longer; an interactive claus start holds
+# while its claude runs), or a refresh of a page is requested, the server runs one turn of the task's session
+# (claus start TASK --turn), once for the same ids (.claus/turns-tried.json), logged to .claus/turns.log, shown by GET /_turns
+import calendar, glob, html, json, mimetypes, os, re, signal, sqlite3, subprocess, sys, threading, time, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import claus_pages
 
@@ -13,7 +19,172 @@ SHIM = os.path.join(HERE, 'template', 'claude-shim.js')
 NAME = re.compile(r'^[A-Za-z0-9_.-]+$')
 lock = threading.Lock()
 
+USAGE_EVERY = 24 * 3600                          # seconds between two entries of the usage log
+USAGE_CMD = ['claude', '-p', '/usage', '--no-session-persistence', '--output-format', 'json']
+USAGE_TIMEOUT = 60
+usage_running = threading.Lock()
+
 def now(): return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+
+def usage_parse(text):
+    # 'Current session: 10% used · resets Nov 26, 8:49am (Europe/Copenhagen)' and the week lines
+    # -> 'session 10% (resets Nov 26, 8:49am) week 2% (...) week-Fable 3% (...)', or None
+    out = []
+    for m in re.finditer(r'^\s*Current (session|week \(([^)]*)\)):\s*(\d+(?:\.\d+)?)% used(?:\s*\S\s*resets ([^(\n]*?))?\s*(?:\([^)]*\))?\s*$', text, re.M):
+        kind = 'session' if m.group(1) == 'session' else 'week' if m.group(2) == 'all models' else 'week-' + re.sub(r'\s+', '-', m.group(2))
+        out.append('%s %s%%%s' % (kind, m.group(3), ' (resets %s)' % m.group(4) if m.group(4) else ''))
+    return ' '.join(out) if out else None
+
+def usage_last(log):
+    # the time of the last entry of the log, in seconds, or None
+    try: lines = [l for l in open(log, encoding='utf-8').read().splitlines() if l.strip()]
+    except OSError: return None
+    for l in reversed(lines):
+        try: return calendar.timegm(time.strptime(l.split()[0], '%Y-%m-%dT%H:%M:%SZ'))
+        except (ValueError, IndexError): continue
+    return None
+
+def usage_run(project):
+    log = os.path.join(project, '.claus', 'usage.log')
+    try:
+        cwd = os.path.join(project, '.claus', 'usage-cwd')          # so no session of the project's own appears
+        os.makedirs(cwd, exist_ok=True)
+        try:
+            p = subprocess.run(USAGE_CMD, cwd=cwd, capture_output=True, text=True, timeout=USAGE_TIMEOUT, stdin=subprocess.DEVNULL)
+            if p.returncode != 0:
+                line = 'failed: exit %d %s' % (p.returncode, (p.stderr or p.stdout).strip()[:200])
+            else:
+                try: text = json.loads(p.stdout).get('result') or ''
+                except (ValueError, AttributeError): text = p.stdout
+                line = usage_parse(text) or 'unparsed ' + text.strip()[:200]
+        except FileNotFoundError: line = 'failed: claude not found'
+        except subprocess.TimeoutExpired: line = 'failed: timeout after %d s' % USAGE_TIMEOUT
+        except OSError as e: line = 'failed: %s' % e
+        with open(log, 'a', encoding='utf-8') as f: f.write('%s %s\n' % (now(), ' '.join(line.split())))
+    finally: usage_running.release()
+
+def usage_check(project):
+    # called at a write to the store: start a run when the last entry is USAGE_EVERY old, at most one at a time
+    last = usage_last(os.path.join(project, '.claus', 'usage.log'))
+    if last is not None and time.time() - last < USAGE_EVERY: return
+    if not usage_running.acquire(blocking=False): return
+    threading.Thread(target=usage_run, args=(project,), daemon=True).start()
+
+# Turns of a session run by the server
+HELD = 30                                        # seconds a poll of claus wait or the channel holds its task
+TURN_QUIET = 60                                  # live mode: seconds comments must be unchanged, as claus wait --quiet
+TURN_EVERY = 5                                   # seconds between two checks
+TURN_TIMEOUT = 30 * 60
+turn_running = threading.Lock()                  # one turn at a time for the whole server
+held = {}                                        # task -> the time until which a claus wait or channel holds it
+
+def turns_on(project, task):
+    # the setting server-turns: the task's value in claus.json > the project's > true
+    try: conf = json.load(open(os.path.join(project, 'claus.json')))
+    except (OSError, ValueError): conf = {}
+    on = conf.get('server-turns', True)
+    t = (conf.get('tasks') or {}).get(task) or {}
+    return t.get('server-turns', on) is not False
+
+REFRESH = '(refresh)'                            # key of an open refresh request among the waiting ones: '(refresh) REQUESTED'
+
+def turn_waiting(store, name):
+    # the released unhandled comments of a page, as waiting() of bin/claus: {id: (text, updatedAt, choice)}, manual;
+    # an open refresh request (sync/refresh, as refresh_open of bin/claus) is the id '(refresh) REQUESTED'
+    items = {d['id']: d['data'] for d in store.list(name, 'comments')['docs'] if not d.get('deleted')}
+    st = (store.get(name, 'sync', 'state') or {}).get('data') or {}
+    manual = st.get('mode') == 'manual'
+    released = st.get('released', '') if manual else None
+    answered = {c.get('replyTo') for c in items.values() if c.get('by') == 'claude'}
+    out = {}
+    for i, c in items.items():
+        if c.get('by') == 'claude' or not c.get('text') or c.get('handled') or i in answered: continue
+        if released is not None and str(c.get('updatedAt') or c.get('createdAt') or '') > released: continue
+        out[i] = (c.get('text'), c.get('updatedAt'), c.get('choice'))
+    r = (store.get(name, 'sync', 'refresh') or {}).get('data') or {}
+    if r.get('requested') and not str(r.get('done') or '') >= str(r['requested']):
+        out['%s %s' % (REFRESH, r['requested'])] = ('refresh',)
+    return out, manual
+
+def turn_tasks(project):
+    # task -> its page names
+    out = {}
+    for d in glob.glob(os.path.join(project, 'tasks', '*', 'pages', '*', 'page.json')):
+        d = os.path.dirname(d); out.setdefault(os.path.basename(os.path.dirname(os.path.dirname(d))), []).append(os.path.basename(d))
+    return out
+
+def turn_run(project, store, port, task, ids):
+    t0 = time.time(); started = now(); fields = []
+    try:
+        cmd = [sys.executable, os.path.join(HERE, 'bin', 'claus'), 'start', task, '--turn', '--port', str(port)]
+        try:
+            p = subprocess.Popen(cmd, cwd=project, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                                 text=True, start_new_session=True)
+            try: out, err = p.communicate(timeout=TURN_TIMEOUT); code = str(p.returncode)
+            except subprocess.TimeoutExpired:
+                os.killpg(p.pid, signal.SIGKILL); out, err = p.communicate(); code = 'timeout'
+        except OSError as e: out, err, code = '', str(e), 'failed'
+        try: open(os.path.join(project, '.claus', 'turn-last.json'), 'w', encoding='utf-8').write(out or err)
+        except OSError: pass                        # the whole result of the last turn, for a look at what it said
+        try: r = json.loads(out)
+        except ValueError: r = {}
+        if not isinstance(r, dict): r = {}
+        cost = r.get('total_cost_usd') if code == '0' else None     # a failed claude may print those of the run before
+        fields += ['seconds %d' % (time.time() - t0), 'exit %s' % code,
+                   'cost %s' % ('$%.4f' % cost if isinstance(cost, (int, float)) else '-'), 'turns %s' % (r.get('num_turns', '-') if code == '0' else '-'),
+                   'comments %d' % len([x for x in ids if not x[1].startswith(REFRESH + ' ')])]
+        if any(x[1].startswith(REFRESH + ' ') for x in ids): fields.append('refresh %s' % ','.join(sorted(n for n, i in ids if i.startswith(REFRESH + ' '))))
+        left = set()
+        for name in {n for n, _ in ids}:
+            try: left |= {(name, i) for i in turn_waiting(store, name)[0]}
+            except Exception: pass
+        left &= ids
+        if left: fields.append('unhandled %s' % ','.join(sorted('%s/%s' % x for x in left)))
+        den = r.get('permission_denials') or []
+        if den:
+            fields.append('denied: ' + '; '.join(str((d.get('tool_input') or {}).get('command') or d.get('tool_name'))
+                                                 if isinstance(d, dict) else str(d) for d in den))
+        if code != '0' and (r.get('is_error') or not r):
+            fields.append('error: ' + str(r.get('result') or err or out).strip()[-300:])
+    except Exception as e: fields.append('error: %r' % e)
+    finally:
+        try:
+            with open(os.path.join(project, '.claus', 'turns.log'), 'a', encoding='utf-8') as f:
+                f.write('%s task %s %s\n' % (started, task, ' '.join(' '.join(fields).split())))
+        finally: turn_running.release()
+
+def tried_load(project):
+    # the ids a turn was run for, kept in .claus/turns-tried.json so that a restart of the server does not try them again
+    try: return {tuple(x.split('/', 1)) for x in json.load(open(os.path.join(project, '.claus', 'turns-tried.json')))}
+    except (OSError, ValueError, TypeError, AttributeError): return set()
+
+def tried_save(project, tried):
+    f = os.path.join(project, '.claus', 'turns-tried.json')
+    try:
+        with open(f + '.new', 'w', encoding='utf-8') as o: json.dump(sorted('%s/%s' % x for x in tried), o, indent=0)
+        os.replace(f + '.new', f)
+    except OSError as e: print('claus: %s: %s' % (f, e), file=sys.stderr, flush=True)
+
+def turn_loop(project, store, port):
+    last = {}; since = {}; tried = tried_load(project)  # per page: waiting comments and since when; ids a turn was run for
+    time.sleep(HELD)                                # after a start of the server: the sessions that hold a task poll again first
+    while True:
+        time.sleep(TURN_EVERY)
+        try:
+            for task, names in sorted(turn_tasks(project).items()):
+                ready = set()
+                for name in names:
+                    mine, manual = turn_waiting(store, name)
+                    if mine != last.get(name): last[name] = mine; since[name] = time.time()
+                    ready |= {(name, i) for i in mine if i.startswith(REFRESH + ' ')}     # a refresh request: at once
+                    if mine and (manual or time.time() - since[name] >= TURN_QUIET): ready |= {(name, i) for i in mine}
+                if not ready - tried or held.get(task, 0) > time.time() or not turns_on(project, task): continue
+                if not turn_running.acquire(blocking=False): break
+                tried |= ready; tried_save(project, tried)
+                threading.Thread(target=turn_run, args=(project, store, port, task, ready), daemon=True).start()
+                break
+        except Exception as e:
+            print('claus: turn check: %r' % e, file=sys.stderr, flush=True)
 
 class Store:
     def __init__(self, project):
@@ -91,22 +262,39 @@ def handler(project, store):
             u = urllib.parse.urlsplit(self.path); path = urllib.parse.unquote(u.path)
             parts = [p for p in path.split('/') if p]
             if method == 'HEAD': method = 'GET'
-            if parts[:1] == ['_api']: return self.api(method, parts[1:], urllib.parse.parse_qs(u.query))
+            if parts[:1] == ['_api']:
+                if method != 'GET': usage_check(project)
+                return self.api(method, parts[1:], urllib.parse.parse_qs(u.query))
             if method != 'GET': return self.err(405, 'bad_request')
             if parts[:1] == ['_session'] and len(parts) == 2 and claus_pages.source(project, parts[1]):
                 return self.send(200, claus_pages.session(project, parts[1]))
+            if parts == ['_held']:
+                # ?task=T: a poll of claus wait or the channel holds T for HELD seconds, &for=N: for N
+                q = urllib.parse.parse_qs(u.query); t = q.get('task', [''])[0]; n = q.get('for', [''])[0]
+                if t: held[t] = max(held.get(t, 0), time.time() + (min(int(n), 3600) if n.isdigit() else HELD))
+                return self.send(200, {k: max(0, round(v - time.time())) for k, v in held.items()})
+            if parts in (['_usage'], ['_turns']):
+                try: lines = open(os.path.join(project, '.claus', parts[0][1:] + '.log'), encoding='utf-8').read().splitlines()[-100:]
+                except OSError: lines = []
+                return self.send(200, ''.join(l + '\n' for l in lines), 'text/plain')
             if path == '/_shim/claude-shim.js': return self.send(200, open(SHIM, 'rb').read(), 'text/javascript')
             if not parts or parts == ['artifacts.html']:
                 listed = set(claus_pages.names(project)) | set(n for n in (os.listdir(art) if os.path.isdir(art) else [])
                                                                if os.path.isfile(os.path.join(art, n, 'index.html')))
                 rows = ''.join('<li><a href="/%s/">%s</a></li>' % (n, n) for n in sorted(listed))
+                try: last = [l for l in open(os.path.join(project, '.claus', 'usage.log'), encoding='utf-8').read().splitlines() if l.strip()][-1:]
+                except OSError: last = []
+                foot = ('<p style="font-size:12px;color:#6b6a65"><a href="/_usage" style="color:inherit">%s</a></p>' % html.escape(last[0])
+                        if last else '')
                 return self.send(200, '<!doctype html><meta charset="utf-8"><title>claus</title><body style="font:16px sans-serif;margin:2rem">'
-                                      '<h1>Pages of %s</h1><ul>%s</ul>' % (os.path.basename(project), rows), 'text/html')
+                                      '<h1>Pages of %s</h1><ul>%s</ul>%s' % (os.path.basename(project), rows, foot), 'text/html')
             if any(p.startswith('.') for p in parts) or not NAME.match(parts[0]): return self.err(404, 'not_found')
             if len(parts) == 1 and not path.endswith('/'): return self.send(301, b'', 'text/plain', [('Location', path + '/')])
             src = claus_pages.source(project, parts[0])
             if src and (len(parts) == 1 or parts[1:] == ['index.html']):
-                return self.send(200, wrap(parts[0], claus_pages.render(project, parts[0])), 'text/html',
+                v = urllib.parse.parse_qs(u.query).get('version', [None])[0]   # ?version=TIME: the page as it was, read only
+                if v is not None and v not in claus_pages.versions(src): return self.err(404, 'not_found')
+                return self.send(200, wrap(parts[0], claus_pages.render(project, parts[0], version=v)), 'text/html',
                                  [('Last-Modified', self.date_time_string(claus_pages.mtime(src)))])
             f = os.path.join(art, *parts) if len(parts) > 1 else os.path.join(art, parts[0], 'index.html')
             if not os.path.isfile(f): return self.err(404, 'not_found')
@@ -126,5 +314,6 @@ def serve(project, bind='127.0.0.1', port=8787):
     s = ThreadingHTTPServer((bind, port), handler(project, store))
     pidfile = os.path.join(project, '.claus', 'server.pid')
     open(pidfile, 'w').write(str(os.getpid()))
+    threading.Thread(target=turn_loop, args=(project, store, port), daemon=True).start()
     print('claus: serving the pages of %s on http://%s:%d/' % (project, 'localhost' if bind == '127.0.0.1' else bind, port), flush=True)
     s.serve_forever()

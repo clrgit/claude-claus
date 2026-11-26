@@ -150,3 +150,101 @@ minute. None of these scripts is in the repository
   "(↑M)". A count of zero is left out. That both are bold in manual mode,
   and that the click that enters manual mode does nothing else, is the
   session's reading
+- When the conversation under a piece of text is settled, the text itself
+  is ticked off with it (the user, 2026-11-26: "When all paragraphs are
+  winged-off or have reached its conclusion the outer paragraphs should be
+  auto-winged too. Eg. "Suggestions Count calls per comment in the new
+  setup as the test of it: two is the target""). Settled is as for folding:
+  it has an answer, every comment in it is answered, every paragraph of
+  every answer is ticked or commented. A suggestion is then greyed and cut
+  short like one answered by no, without an answer being recorded for it;
+  its yes and no circles keep what the user chose. A new comment or a tick
+  taken back opens it again. A question in the text (`.ask`) needs nothing:
+  it is ticked by the comment that answers it. That no "Yes" or "No" is
+  written, and that "reached its conclusion" means settled, is the
+  session's reading. In `template/review.html`: `over`, filled by `render`
+  from `settled`, used by `showMarks` (classes `closed-sug`, `settled-sug`)
+- A question in the text of a page is closed when a Decided paragraph
+  follows it in the same subsection (before the next h3 or h2): it shows
+  a single check mark, is not highlighted and is not counted by Next or
+  the menu; a yes or no the user gave is still shown, and it can still be
+  commented by a click (the user, 2026-11-26, on a decided question:
+  "This paragraph should not be marked as open since it is decided right
+  below"). Nothing is written to the store for it. In
+  `template/review.html`: `decidedBelow`
+- A paragraph of an answer that says the session is waiting for something
+  has an in-progress indicator in place of its check mark (the user,
+  2026-11-26: "When a paragraph says it is waiting for something, it
+  should have a in-progress indicator instead of a check-mark"). The
+  session says which: the field `waits` on the answer document, paragraph
+  numbers like `asks` (`claus answer ID --waits N`), and takes the number
+  out when the thing has come (`claus waited ANSWER-ID [N]`); the
+  paragraph is then an ordinary unticked one. A waiting paragraph cannot
+  be ticked, is not counted by Next or the menu, and keeps its
+  conversation from being settled. That it is the session that marks the
+  paragraph, and what happens when the wait is over, is the session's
+  reading
+- The Session list is one entry per exchange, newest first: the user's
+  message in full in a white box, then the response on the usual
+  background (the user, 2026-11-26: "Session dialogue should close
+  automatically except for the two last. They can be expanded by hand and
+  should be kept expanded until closed by hand. Display my command in full
+  so each entry consist of my input in a white box and your response with
+  the usual backgroup"). The two newest entries are open, the others
+  closed; an entry opened or closed by hand stays so (`said/ENTRY {open:
+  bool}`, no field means the automatic rule). This replaces the check mark
+  and "the user's messages are not in it" of the rule file. With the mouse
+  over an entry its header shows a double check mark that closes the entry
+  and every entry below it (the user, 2026-11-26: "display a double
+  checkmark box that closes all following sections too"); that "following"
+  is the older entries below is the session's reading
+- A page has a big refresh mark beside its title (the user, 2026-11-26:
+  "a big refresh checkmark next to the page header. It should regenerate
+  the page from scracth (but not before synchronizing) to remove dialogue
+  about details and only show a decision brief. It should be written in
+  document style but with still standing questions summarized and marked
+  as open. It may include a list of next to do items - outstanding
+  (general) issues not covered by outstanding questions"). The click
+  syncs, then writes `sync/refresh {requested}`; `claus comments` prints
+  the request. The session handles the waiting comments, runs `claus
+  refresh NAME --begin` (copy to `.history/TIME/`), rewrites the section
+  files as the brief, and runs `claus refresh NAME --done` (comments moved
+  to `comments-TIME`, `marks` emptied, the page reloads). Earlier versions
+  are linked at the bottom, `/NAME/?version=TIME`, read only (the user,
+  2026-11-26: yes). That the conversations are archived and not deleted
+  is the session's choice
+- The menu shows, per section, the number of paragraphs in which the
+  session is waiting (`waits`), in green beside the other counts (the
+  user, 2026-11-26: "Show the number of waiting comments in the subsection
+  list at the left. Just as the comment and commented counts, maybe in
+  blue or green"). In `template/review.html`: `busy`, `nav a .busy-n`
+- A suggestion whose conversation is settled without a yes or no shows one
+  filled green check mark, greyed with the suggestion, in place of the two
+  circles (the user, 2026-11-26, on a suggestion settled by a comment: it
+  "should have a greyed-out green checkmark to indicate resolution"). In
+  `template/review.html`: `res` in `showMarks`
+- A "Recommended" suggestion right under a question of the page is ticked
+  off with the question: when the user has answered the question (yes, no
+  or a comment) and the suggestion has no open conversation of its own, it
+  is greyed and shows the single green check mark (the user, 2026-11-26,
+  on 8.7: the recommendation was "not auto-marked (grey) when I answerede
+  the question with yes and there is no further dialogue"). In
+  `template/review.html`: `askedAbove`
+- A refresh of a page also replaces the session of its task, so the
+  dialogue about details does not stay in its context (the user,
+  2026-11-26: the button "should also compact or refresh the session so
+  that earlier dialogue about specific issues doesn't eat up tokens (the
+  information should be stored in a file though so that it can be
+  retrieved later if needed)"). `claus refresh NAME --done` marks the task
+  in `.claus/sessions.json` and adds a line under "Earlier sessions" in
+  the task's README with the session id, its transcript and the archive;
+  the next turn of the server, or `claus start` when the session has been
+  still for 20 s, starts a new session from the task files. That it is a
+  new session and not a compaction is the session's choice
+- The Next link also stops at every open suggestion (the user, 2026-11-26:
+  "Open suggestions etc. should be included in the "Next" list"). Open is:
+  no yes or no, no comment of the user, not settled, not closed the old
+  way. A "Recommended" under a question of the page is not a stop of its
+  own: the question is. The counts in the menu do not include suggestions.
+  The last two points are the session's reading. In `template/review.html`:
+  the class `open-sug`, set by `showMarks`, and `askAbove`

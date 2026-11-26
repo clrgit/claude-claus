@@ -152,6 +152,19 @@
   .cm-wing.on { background: var(--ok); border-color: var(--ok); color: var(--paper) }
   .cm-wing.on:hover { color: var(--paper); opacity: .85 }
   .cm-wing.every { margin-left: 5px }
+  /* a paragraph in which Claude waits for something (`waits` on the answer): an arc that turns, no button */
+  .cm-wing.busy { cursor: default; background: transparent; border: 3px solid color-mix(in srgb, var(--part) 22%, transparent); border-top-color: var(--part); animation: cm-spin .9s linear infinite }
+  .cm-wing.busy:hover { border-color: color-mix(in srgb, var(--part) 22%, transparent); border-top-color: var(--part); color: inherit }
+  @keyframes cm-spin { to { transform: rotate(360deg) } }
+  /* the refresh mark right of the title: a request to regenerate the page as a decision brief; it turns while the request is open */
+  h1 > .cm-refresh { width: 32px; height: 32px; margin-left: 12px; vertical-align: 2px; background: transparent; color: var(--muted) }
+  h1 > .cm-refresh svg { width: 20px; height: 20px }
+  h1 > .cm-refresh.busy svg { display: none }
+  /* the earlier versions of a regenerated page, at its bottom, and the line on top of such a version */
+  .versions, .version-note { font-size: 13px; color: var(--muted); margin: 28px 0 8px }
+  .version-note { margin: 0 0 6px }
+  .versions a, .version-note a { color: var(--ink) }
+  .versions a:hover, .version-note a:hover { color: var(--accent) }
   /* a paragraph that asks for a decision: a question mark until it is answered */
   .cm-wing.ask { border-color: var(--part); color: var(--part); font: 700 14px var(--mono) }
   .cm-wing.ask:hover, .cm-wing.ask:focus-visible { border-color: var(--part); color: var(--part) }
@@ -161,7 +174,7 @@
              box-shadow: 0 1px 6px rgba(0, 0, 0, .25); white-space: nowrap }
   #cm-next:hover, #cm-next:focus-visible { opacity: .85 }
   #cm-next[hidden] { display: none }
-  .cm-ans.cm-here { outline: 2px solid var(--part); outline-offset: 4px; border-radius: 4px }
+  .cm-ans.cm-here, .open-sug.cm-here { outline: 2px solid var(--part); outline-offset: 4px; border-radius: 4px }
   /* a yes/no question: a circle for yes and one, with a minus, for no */
   .cm-wing.yes, .cm-wing.no { border-color: var(--part); color: var(--part) }
   .cm-wing.no { margin-left: 5px }
@@ -176,6 +189,7 @@
   nav a .wait { float: right; margin: 0 0 0 6px; color: var(--part); font: 600 11.5px var(--mono) }
   tr.cm-row > td { padding-top: 0; border-bottom: 1px solid var(--line); white-space: normal; font-weight: 400 }
   #cm-store { font: 12px var(--mono); color: var(--muted); margin: 10px 0 0 }
+  nav a .busy-n { float: right; margin: 0 0 0 6px; color: var(--ok, #2e7d32); font: 600 11.5px var(--mono) }
   nav a .cnt { float: right; margin: 0; color: var(--accent) }
   .chip[title] { cursor: help }
   /* the mode selector in the bottom left corner, one line in line with the menu and in the type of its entries:
@@ -264,12 +278,13 @@
 // manual mode only when its updatedAt (or createdAt) is not after `released`
 // (`claus comments` does that)
 (function () {
-  if (!window.claude || !window.claude.use) return;
+  if (!window.claude || !window.claude.use || window.CLAUS_VERSION) return;   // an earlier version of the page is read only
   var real = window.claude.use.bind(window.claude), wrapped = null, state = null;
   var mode = 'live', released = '';
   var subs = [];           // subscriptions: { name, next, shown, held, heldSig, last }
   var passFrom = 0, passTo = 0;     // after a sync, snapshots that arrive in this window are shown
   var stamp = null, newer = false;  // the version of the page on the server, and whether it has changed
+  var ask = null, asking = null, askSeen = false;   // the document sync/refresh, its reference, and whether this page saw it open
 
   function sig(snap) { return JSON.stringify(snap.docs.map(function (d) { return [d.id, d.data()]; })); }
   function byId(snap) { var m = {}; snap.docs.forEach(function (d) { m[d.id] = JSON.stringify(d.data()); }); return m; }
@@ -289,13 +304,19 @@
     state = db.collection('sync').doc('state');
     db.collection('sync').onSnapshot(function (snap) {
       snap.docs.forEach(function (d) {
+        if (d.id === 'refresh') {   // a poll that left before the click's own write does not take it back
+          var r = d.data() || {};
+          if (!(ask && ask.requested && String(r.requested || '') < String(ask.requested))) ask = r;
+          return;
+        }
         if (d.id !== 'state') return;
         var v = d.data() || {};
         mode = v.mode === 'manual' ? 'manual' : 'live';
         released = v.released || '';
       });
-      show();
+      show(); paint();
     });
+    asking = db.collection('sync').doc('refresh');
     return { collection: function (name) {
       var col = db.collection(name);
       return {
@@ -353,8 +374,9 @@
   // session is given them
   function release(m) {
     mode = m; released = new Date().toISOString();
-    if (state) state.set({ mode: mode, released: released });
+    var saved = state ? state.set({ mode: mode, released: released }) : Promise.resolve();
     show();
+    return saved;
   }
   // Take in what has changed on the server: a new version of the page, or
   // the documents that were held back
@@ -413,6 +435,42 @@
   bn.onclick = function (ev) { ev.preventDefault(); release('manual'); };
   document.body.appendChild(bar);
   place(); window.addEventListener('resize', place);
+
+  // The refresh mark right of the title: a request to the session to
+  // regenerate the page from scratch as a decision brief. A click syncs first,
+  // as Sync does in manual mode, and then writes the document `refresh` of the
+  // collection `sync`, {requested}. The session sets `done` when the page is
+  // regenerated (claus refresh NAME --done); until then the mark turns and
+  // cannot be clicked, and then the page reloads once, in either mode
+  var rf = null, h1 = document.querySelector('main h1');
+  function refreshOpen() { return !!(ask && ask.requested && !(ask.done && String(ask.done) >= String(ask.requested))); }
+  function paint() {
+    if (!rf) return;
+    var on = refreshOpen();
+    if (on) askSeen = true;
+    else if (askSeen) { askSeen = false; location.reload(); return; }
+    rf.className = on ? 'cm-wing cm-refresh busy' : 'cm-wing cm-refresh';
+    rf.disabled = on;
+    rf.title = on ? 'The page is being regenerated as a decision brief; it reloads when it is done' : 'Regenerate the page as a decision brief';
+    rf.setAttribute('aria-label', rf.title);
+  }
+  if (h1) {
+    rf = document.createElement('button'); rf.type = 'button';
+    rf.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">' +
+                   '<path d="M20 12a8 8 0 1 1-2.35-5.65"/><path d="M20 4v5h-5"/></svg>';
+    h1.appendChild(rf);
+    paint();
+    rf.addEventListener('click', function (ev) {
+      ev.preventDefault(); ev.stopPropagation();
+      if (refreshOpen() || !asking) return;
+      if (!confirm('Regenerate this page as a brief? The conversations are archived')) return;
+      var manual = mode === 'manual';
+      (manual ? release('manual') : Promise.resolve()).then(function () {
+        ask = { requested: new Date().toISOString() }; paint();
+        return asking.set(ask);
+      }).then(function () { if (manual) takeIn(); });
+    });
+  }
   show();
   look();
   setInterval(function () {
@@ -502,6 +560,7 @@
       e.parentNode.insertBefore(q, e);
       q.appendChild(e);
       targets[id].ask = { row: q, yesno: e.classList.contains('yesno') };
+      q.setAttribute('data-ask', id);
     }
     // A comment on a header is a comment on everything under it
     if (e.tagName === 'H2') e.title = 'Click to comment on the whole section';
@@ -538,14 +597,48 @@
 
   // `marks` is the older store of closed suggestions; one closed there is
   // shown as answered by no
+  // A suggestion whose conversation is settled (every paragraph of every
+  // answer under it ticked or answered) is ticked off with it: greyed like
+  // one answered by no, whatever its own circles say, and no answer is
+  // recorded for it. `over` is filled by render
+  var over = {};
+  // A suggestion right under a question of the page ("Recommended") is
+  // ticked off with the question: when the user has answered the question
+  // and the suggestion has no conversation of its own that is still open
+  function askAbove(e) {
+    var p = e.previousElementSibling;
+    while (p && !p.hasAttribute('data-ask')) {
+      if (/^(P|H2|H3|UL|OL|TABLE|PRE)$/.test(p.tagName) || p.classList.contains('tw') || p.classList.contains('note')) return null;
+      p = p.previousElementSibling;
+    }
+    return p ? p.getAttribute('data-ask') : null;
+  }
+  function askedAbove(e, id) {
+    var k, key = askAbove(e), said = false, own = false;
+    if (!key) return false;
+    for (k in items) {
+      var c = items[k];
+      if (!c || c.by === 'claude' || !c.text) continue;
+      if (c.item === key) said = true;
+      if (c.item === id) own = true;
+    }
+    return said && (!own || !!over[id]);
+  }
   function showMarks() {
     Object.keys(closers).forEach(function (id) {
       var c = closers[id], pick = choice(id), old = !!(marks[id] && marks[id].closed);
       var yes = !!pick && pick.value === 'yes', no = (!!pick && pick.value === 'no') || (!pick && old);
-      c.e.classList.toggle('closed-sug', no);
-      c.yes.className = yes ? 'cm-wing yes on' : 'cm-wing yes';
+      var done = !!over[id] || askedAbove(c.e, id);
+      c.e.classList.toggle('closed-sug', no || done);
+      c.e.classList.toggle('settled-sug', done);
+      // Open: no yes or no, no comment, not settled. The Next link stops at
+      // it; a "Recommended" under a question is left to the question
+      c.e.classList.toggle('open-sug', !old && !done && !commentedOn(id) && !askAbove(c.e));
+      var res = done && !pick && !old;
+      c.yes.className = yes || res ? 'cm-wing yes on' : 'cm-wing yes';
       c.no.className = no ? 'cm-wing no on' : 'cm-wing no';
-      c.yes.title = yes ? 'You answered yes: do it. Click to take it back' : 'Yes: do it';
+      c.no.style.display = res ? 'none' : '';
+      c.yes.title = res ? 'Resolved: by the answer to the question above, or in the conversation below' : yes ? 'You answered yes: do it. Click to take it back' : 'Yes: do it';
       c.no.title = no ? 'You answered no. Click to take it back' : 'No: not now';
       c.yes.setAttribute('aria-label', c.yes.title); c.no.setAttribute('aria-label', c.no.title);
     });
@@ -657,12 +750,20 @@
     }
     return false;
   }
+  // A paragraph in which Claude waits for something: the answer has
+  // `waits: [numbers of paragraphs]`. It is neither ticked nor waiting for the
+  // reader, and keeps its conversation open. `asks` and `yesno` win over `waits`
+  function pending(id, i) {
+    var c = items[id];
+    return !!(c && c.waits && [].concat(c.waits).map(String).indexOf(String(i)) >= 0 && !asks(id, i) && !yesno(id, i));
+  }
   function ticked(id, i) {
     var c = items[id];
+    if (pending(id, i)) return false;
     return !!(c.winged || (c.wings && c.wings[i]) || commentedOn(id + ':' + i) || commentedOn(id + ':all'));
   }
   function waiting(id, i, by) {
-    if (ticked(id, i)) return false;
+    if (ticked(id, i) || pending(id, i)) return false;
     function commented(key) { return (by[key] || []).some(function (k) { return items[k].by !== 'claude' && items[k].text; }); }
     return !commented(id + ':' + i) && !commented(id + ':all');
   }
@@ -709,7 +810,7 @@
   // Tick every paragraph of an answer off, or take the ticks back, with the
   // answers below them
   function wingAll(id) {
-    var all = paragraphs(id).map(function (t, n) { return n; }), now = new Date().toISOString();
+    var all = paragraphs(id).map(function (t, n) { return n; }).filter(function (n) { return !pending(id, n); }), now = new Date().toISOString();
     var on = !all.every(function (n) { return ticked(id, n); });
     setTicks(id, all, on, now);
     var under = below(id + ':all', []);
@@ -801,7 +902,7 @@
     var now = new Date().toISOString(), numbers = [];
     for (var n = i - 1; n >= 0; n--) {
       if (commentedOn(id + ':' + n)) break;
-      numbers.push(n);
+      if (!pending(id, n)) numbers.push(n);
     }
     if (numbers.length) setTicks(id, numbers, true, now);
   }
@@ -820,7 +921,7 @@
   // mark ticks them all
   function whole(id, into, by, count) {
     var c = items[id], key = id + ':all';
-    var done = paragraphs(id).every(function (t, n) { return ticked(id, n); });
+    var done = paragraphs(id).every(function (t, n) { return ticked(id, n) || pending(id, n); });
     var row = el('div', 'cm-ans all');
     var p = el('p', 'cm-answer');
     var link = el('a', 'cm-all', 'Comment on all ' + count + ' paragraphs');
@@ -844,7 +945,7 @@
   // right of it. A click on a paragraph opens a comment on it
   function answer(id, into, by) {
     var c = items[id], count = paragraphs(id).length;
-    var allDone = paragraphs(id).every(function (t, n) { return ticked(id, n); });
+    var allDone = paragraphs(id).every(function (t, n) { return ticked(id, n) || pending(id, n); });
     paragraphs(id).forEach(function (text, i) {
       var key = id + ':' + i, done = ticked(id, i);
       var row = el('div', waiting(id, i, by) ? 'cm-ans waiting' : 'cm-ans');
@@ -854,6 +955,12 @@
       var w = check(done, done ? 'Read. Click to mark it as not read' : 'Mark this as read');
       if (done && (commentedOn(key) || commentedOn(id + ':all'))) w.title = 'Answered with a comment, which counts as read';
       w.onclick = function () { if (!editing) wing(id, i); };
+      if (pending(id, i)) {
+        w = el('span', 'cm-wing busy'); w.style.animationDelay = -(Date.now() % 900) + 'ms';   // keeps turning when the list is rebuilt
+        w.title = 'Claude is waiting for something here';
+        w.setAttribute('role', 'img');
+        w.setAttribute('aria-label', w.title);
+      }
       // A paragraph that asks a question or needs a decision shows a question
       // mark until it is ticked. A click on it opens a comment on the
       // paragraph; the tick is set when the comment is left with text in it
@@ -1036,11 +1143,72 @@
 
   var dynamic = {};        // item id -> target, for the paragraphs of answers
 
+  // Messages to the session that are not on any text: the box at the top of
+  // the element #cm-messages (in the Claude section). A message is a comment
+  // like any other, on the item "session:TIME" of the section the element is
+  // in (data-cm-section), labelled "Message". Ctrl+Enter, or leaving the box
+  // with text in it, saves it; the messages are shown under the box, newest
+  // first, each with the answers to it
+  var msgs = document.getElementById('cm-messages'), msgList = null, MSG = 'session:';
+  if (msgs) {
+    var sayBox = el('div', 'cm-item cm-say'), say = el('textarea', 'cm-edit');
+    say.rows = 2; say.placeholder = 'A message to the session (Ctrl+Enter sends it)';
+    sayBox.appendChild(say); msgs.appendChild(sayBox);
+    msgList = el('div', 'cm-msgs'); msgs.appendChild(msgList);
+    var sayFit = function () { say.style.height = 'auto'; say.style.height = say.scrollHeight + 'px'; };
+    var send = function () {
+      var v = say.value.trim();
+      if (!v) return;
+      var now = new Date().toISOString(), section = msgs.dataset.cmSection || 'top';
+      var id = section + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7);
+      items[id] = { section: section, item: MSG + now, label: 'Message', text: v, createdAt: now, updatedAt: now };
+      persisted[id] = true;
+      if (col) col.doc(id).set(items[id]); else saveLocal();
+      say.value = ''; sayFit();
+      render();
+    };
+    say.oninput = sayFit;
+    say.onkeydown = function (ev) { if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); send(); } };
+    say.onblur = send;
+  }
+  function messages() {
+    var keys = {};
+    Object.keys(items).forEach(function (id) {
+      var c = items[id];
+      if (c && c.text && String(c.item).indexOf(MSG) === 0) keys[c.item] = true;
+    });
+    Object.keys(targets).forEach(function (k) { if (k.indexOf(MSG) === 0 && !keys[k]) { targets[k].box.remove(); delete targets[k]; } });
+    Object.keys(keys).sort().reverse().forEach(function (k) {
+      if (!targets[k]) targets[k] = { box: newBox(), section: msgs.dataset.cmSection || 'top', label: 'Message' };
+      msgList.appendChild(targets[k].box);        // in order: newest first
+    });
+  }
+
+  // Text that another script puts into the page after it is loaded: an
+  // element with data-cm-item is commented like the text of the page, on the
+  // item that script gave it and the section data-cm-section. The Claude
+  // section uses it for the paragraphs of what the session said
+  function adopt(root) {
+    Array.prototype.forEach.call((root || main).querySelectorAll('[data-cm-item]'), function (e) {
+      if (!e.hasAttribute('data-cm')) register(e, e.dataset.cmSection || 'top', e.dataset.cmItem, textOf(e).slice(0, 90));
+    });
+    render();
+  }
+
+  // A question in the text is closed when it is decided right below it: a
+  // p.decided follows it before the next subsection or section header
+  function decidedBelow(row) {
+    for (var x = row.nextElementSibling; x && !/^H[23]$/.test(x.tagName); x = x.nextElementSibling)
+      if (x.matches('p.decided')) return true;
+    return false;
+  }
+
   function render() {
     if (editing) { stale = true; return; }
     stale = false;
     dynamic = {};
-    var by = {}, lost = {}, counts = {}, answered = {}, open = {};
+    if (msgList) messages();
+    var by = {}, lost = {}, counts = {}, answered = {}, open = {}, busy = {};
     Object.keys(items).forEach(function (id) {
       var c = items[id];
       if (c && c.text && c.by === 'claude') {
@@ -1062,16 +1230,16 @@
       var c = items[id];
       if (!c || !c.text || c.by !== 'claude') return;
       var s = heads[c.section] ? c.section : 'top';
-      paragraphs(id).forEach(function (t, i) { if (waiting(id, i, by)) open[s] = (open[s] || 0) + 1; });
+      paragraphs(id).forEach(function (t, i) { if (waiting(id, i, by)) open[s] = (open[s] || 0) + 1; if (pending(id, i)) busy[s] = (busy[s] || 0) + 1; });
     });
-    Object.keys(targets).forEach(function (key) { fill(targets[key], by[key] || [], by); fold(key, targets[key], by); });
+    Object.keys(targets).forEach(function (key) { fill(targets[key], by[key] || [], by); fold(key, targets[key], by); over[key] = !!settled(key, by); });
     // The questions in the text of the page: a question mark, or a circle for
     // yes and one for no, until the user has answered with a comment
     Object.keys(targets).forEach(function (key) {
       var a = targets[key].ask;
       if (!a) return;
       Array.prototype.forEach.call(a.row.querySelectorAll(':scope > .cm-wing'), function (x) { x.remove(); });
-      var pick = choice(key), done = commentedOn(key), w, no = null;
+      var pick = choice(key), said = commentedOn(key), shut = !said && decidedBelow(a.row), done = said || shut, w, no = null;
       a.row.classList.toggle('waiting', !done);
       if (!done) { var s = heads[targets[key].section] ? targets[key].section : 'top'; open[s] = (open[s] || 0) + 1; }
       if (a.yesno && (pick || !done)) {
@@ -1083,7 +1251,7 @@
         no.innerHTML = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M3.5 8h9" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>';
         no.onclick = function () { choose(key, 'no'); };
       } else {
-        w = check(done, done ? 'Answered with a comment' : 'This waits for your answer. Click to write it');
+        w = check(done, said ? 'Answered with a comment' : shut ? 'Decided below. Click to comment on it' : 'This waits for your answer. Click to write it');
         if (!done) { w.className = 'cm-wing ask'; w.textContent = '?'; }
         w.onclick = function () { if (!editing) create(key); };
       }
@@ -1099,12 +1267,17 @@
     showMarks();
     Array.prototype.forEach.call(document.querySelectorAll('nav a'), function (a) {
       var id = (a.getAttribute('href') || '').slice(1);
-      Array.prototype.forEach.call(a.querySelectorAll('.cnt, .wait'), function (x) { x.remove(); });
+      Array.prototype.forEach.call(a.querySelectorAll('.cnt, .wait, .busy-n'), function (x) { x.remove(); });
       a.classList.toggle('waiting', !!open[id]);
       if (open[id]) {
         var w = el('span', 'wait', '● ' + open[id]);
         w.title = open[id] + ' paragraph' + (open[id] === 1 ? '' : 's') + ' of answers from Claude, or questions, not yet ticked off or answered';
         a.appendChild(w);
+      }
+      if (busy[id]) {
+        var b = el('span', 'busy-n', '◌ ' + busy[id]);
+        b.title = busy[id] + ' paragraph' + (busy[id] === 1 ? '' : 's') + ' in which Claude is waiting for something';
+        a.appendChild(b);
       }
       if (counts[id]) {
         var n = el('span', 'cnt', String(counts[id]));
@@ -1126,7 +1299,8 @@
   // "Next": a link at the right edge of the window that stays where it is when
   // the page scrolls. It moves the view to the next place below that waits
   // for the reader: a paragraph of an answer that is neither ticked nor
-  // commented, a question among them. After the last one it starts from the
+  // commented, a question among them, or a suggestion that has neither a yes
+  // or no nor a comment. After the last one it starts from the
   // top. It shows how many there are and is hidden when there are none
   (function next() {
     var b = el('button');
@@ -1135,13 +1309,13 @@
     b.hidden = true;
     document.body.appendChild(b);
     function places() {
-      return Array.prototype.filter.call(document.querySelectorAll('.cm-ans.waiting'), function (e) { return e.offsetParent !== null; });
+      return Array.prototype.filter.call(document.querySelectorAll('.cm-ans.waiting, .open-sug'), function (e) { return e.offsetParent !== null; });
     }
     function show() {
       var n = places().length;
       b.hidden = !n;
       b.textContent = 'Next \u2193 ' + n;
-      b.title = n + ' place' + (n === 1 ? '' : 's') + ' in the page wait' + (n === 1 ? 's' : '') + ' for you: an answer to read, or a question. Click to go to the next one';
+      b.title = n + ' place' + (n === 1 ? '' : 's') + ' in the page wait' + (n === 1 ? 's' : '') + ' for you: an answer to read, a question, or a suggestion to answer by yes or no. Click to go to the next one';
     }
     b.onclick = function () {
       var all = places(), limit = window.innerHeight * 0.4 + 2, target = null;
@@ -1161,6 +1335,9 @@
         .observe(main, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden'] });
     show();
   })();
+
+  window.clausComments = { adopt: adopt };
+  adopt();
 
   if (!window.claude || !window.claude.use) { local(); return; }
   window.claude.use('db').then(function (db) {

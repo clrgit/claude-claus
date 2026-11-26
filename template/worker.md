@@ -10,7 +10,11 @@ and report
   out again, and remove what turned out wrong. Keep it under a page
 - Do what the brief says and nothing next to it. When the brief cannot be
   done as written, stop and say why
-- Report in a few lines: what you did, what you found, and the evidence the
-  brief asked for. Put long output (a test run, a diff) in a file under
-  `tasks/TASK/` and give its path, do not paste it
+- Write the evidence the brief asked for (the failing output, a test run,
+  a diff stat, a diff) to a file `tasks/TASK/evidence/NAME.txt`, named
+  after the piece of work, and overwrite the file of an earlier brief on
+  the same work
+- Report in a few lines: what you did, what you found, the path of the
+  evidence and the few lines of it that carry the result. Do not paste
+  long output
 - Say plainly what you did not check

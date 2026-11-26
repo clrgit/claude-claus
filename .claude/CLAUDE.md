@@ -20,12 +20,12 @@
 - The format of the pages is in `.claude/rules/artifact-format.md` (a copy
   of prick-lang's) and `.claude/rules/artifact-format-notes.md` (what was
   added here). A page is a directory `tasks/TASK/pages/NAME/`
-  with `page.json` and one HTML file per section, each starting with its
-  `<h2 id="...">Title</h2>`; the server renders it (look, scripts, menu,
+  with `page.json` and one Markdown file per section (`03-design.md`,
+  syntax in `plugin/skills/claus/SKILL.md`), each starting with its
+  `## Title {#id}`; the server renders it (look, scripts, menu,
   numbers, the Claude section) at every request, so a session edits the
   section file with the Edit tool and does nothing else: no build, no
-  numbering, no publish. Subsections are `<h3>Title</h3>` at the start of
-  a line. Its comments are read and answered with `bin/claus -p claude-claus
+  numbering, no publish. Subsections are `### Title`. Its comments are read and answered with `bin/claus -p claude-claus
   comments` and `answer`
 - What a session must not lose is written to its task directory when it
   happens, not at the end of the day, because a session is replaced
@@ -38,3 +38,6 @@
   answers them
 - The sessions of other projects (prick-lang and so on) are only asked
   questions. Never tell them to change their rules, files or pages
+- Nothing in ~/prj/prick-lang is changed from this project: no file, no
+  page, no store, no server started there (the user, 2026-11-26: "You
+  should never change anything on prick-lang!!!"). It is read only

@@ -1,3 +1,16 @@
 {
-  "autoCompactWindow": 150000
+  "autoCompactWindow": 150000,
+  "permissions": {
+    "allow": [
+      "Bash(claus *)",
+      "Bash(bin/claus *)",
+      "Bash(git *)",
+      "Bash(python3 *)",
+      "Bash(curl * http://localhost:*)"
+    ],
+    "deny": [
+      "Bash(git push)",
+      "Bash(git push *)"
+    ]
+  }
 }
