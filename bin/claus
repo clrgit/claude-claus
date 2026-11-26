@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # claus - the command of claude-claus. Used from this repository for now.
 #
-#   claus [-p PAGE] comments [--all]     the comments that wait for an answer, one per line
+#   claus [-p PAGE] comments [--all]     the comments that wait for an answer. In manual mode of the page
+#                                        only those the user has released with Sync
 #   claus [-p PAGE] answer ID [--asks N,N] [--yesno N,N]
 #                                        the text on stdin becomes the answer to comment ID,
 #                                        and the comment is marked handled. Paragraphs are
@@ -11,14 +12,15 @@
 #   claus [-p PAGE] move ID ITEM LABEL   point a comment at rewritten text
 #   claus [-p PAGE] tick COLLECTION ID.. write {read: TIME} (said) to documents
 #   claus usage [TRANSCRIPT-DIR]         tokens and calls of the sessions of a project
-#   claus serve [--port N] [--bind ADDR] serve artifacts/ of the current directory, with a local store
+#   claus serve [--port N] [--bind ADDR] serve artifacts/ of the current directory on localhost, with a local store
 #                                        (.claus/store.db) behind the interface of shared.example
-#   claus pull PAGE...                   copy the store of a page from shared.example into the local one
+#   claus pull PAGE...                   copy the store of a page from CLAUS_STORE (set it to
+#                                        https://shared.example/_api) into the local one
 #
-# The store is CLAUS_STORE (default https://shared.example/_api), the page -p or CLAUS_PAGE
+# The store is CLAUS_STORE (default http://localhost:8787/_api, the claus server), the page -p or CLAUS_PAGE
 import json, os, ssl, sys, urllib.request, urllib.parse, datetime, glob, collections
 
-STORE = os.environ.get('CLAUS_STORE', 'https://shared.example/_api')
+STORE = os.environ.get('CLAUS_STORE', 'http://localhost:8787/_api')
 CTX = ssl._create_unverified_context()
 
 def now(): return datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.000Z')
@@ -34,12 +36,18 @@ def call(method, page, path, body=None):
 def docs(page, collection='comments'):
     return {d['id']: d['data'] for d in call('GET', page, collection)['docs'] if not d.get('deleted')}
 
-def waiting(page, every=False):
-    items = docs(page)
+def waiting(page, every=False, held=None):
+    # In manual mode (the document sync/state of the page) a comment made or
+    # changed after the last Sync is held back: the user has not released it
+    items = docs(page); st = docs(page, 'sync').get('state') or {}
+    released = st.get('released', '') if st.get('mode') == 'manual' else None
     answered = {c.get('replyTo') for c in items.values() if c.get('by') == 'claude'}
     for i, c in sorted(items.items(), key=lambda x: x[1].get('createdAt', '')):
         if c.get('by') == 'claude' or not c.get('text'): continue
         if not every and (c.get('handled') or i in answered): continue
+        if not every and released is not None and str(c.get('updatedAt') or c.get('createdAt') or '') > released:
+            if held is not None: held.append(i)
+            continue
         yield i, c
 
 def usage(d):
@@ -73,20 +81,22 @@ def main(a):
         import claus_server
         if cmd == 'serve':
             opt = lambda k, d: a[a.index(k) + 1] if k in a else d
-            return claus_server.serve(os.getcwd(), opt('--bind', '0.0.0.0'), int(opt('--port', 8787)))
+            return claus_server.serve(os.getcwd(), opt('--bind', '127.0.0.1'), int(opt('--port', 8787)))
         st = claus_server.Store(os.getcwd())
         for name in a:
             n = 0
-            for coll in ('comments', 'patches', 'marks', 'said'):
+            for coll in ('comments', 'patches', 'marks', 'said', 'sync'):
                 for d in call('GET', name, coll)['docs']:
                     st.write(name, coll, d['id'], d['data']); n += 1
             print('pulled', name, n, 'documents')
         return
     if cmd == 'help' or not page: return print(open(__file__).read().split('\nimport')[0])
     if cmd == 'comments':
-        for i, c in waiting(page, '--all' in a):
+        held = []
+        for i, c in waiting(page, '--all' in a, held):
             print('%s on %s "%s"%s:\n    %s' % (i, c.get('item'), (c.get('label') or '')[:50], ' [%s]' % c['choice'] if c.get('choice') else '',
                                               c['text'].replace('\n', '\n    ')))
+        if held: print('(%d more held back: the page is in manual mode and they are not synced)' % len(held))
     elif cmd == 'answer':
         i = a[0]; c = docs(page)[i]; items = docs(page); n = 1
         while '%s-r%d' % (i, n) in items: n += 1

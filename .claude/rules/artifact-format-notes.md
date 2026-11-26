@@ -99,3 +99,24 @@ minute. None of these scripts is in the repository
 - The page claude-claus is built by `python3 tasks/main/page/build.py` from
   `tasks/main/page/body.html`; comments are read and answered with
   `bin/claus -p claude-claus comments` and `answer`
+- A page has a mode selector in the bottom left corner, Live or Manual
+  (the user, 2026-11-26: "a mode selector between a "live" mode where
+  updates are send/received from the server and a "refresh" (or similar
+  named) mode where the page is not synchronized until a sync butten is
+  pressed"; then: "Make the mode seletors links; align them with the index
+  column in the same type as subsections", and "the sync should not
+  nessarily prevent the server from getting the changes but from sending
+  them on to claude"). So: everything the user does is saved in the store
+  at once in both modes. In Manual the session is not handed the comments
+  made or changed since the last Sync, and the page does not take in what
+  changes on the server, until Sync is pressed. The mode belongs to the
+  page: the document `state` of the collection `sync`, `{mode, released}`.
+  `claus comments` holds back a comment whose updatedAt or createdAt is
+  after `released` while the mode is manual. Ticked patches are not held
+  back yet. It is one line, "Live, Manual, Sync": the mode in bold, Sync
+  grey in live mode and followed by "(↓N, ↑M)" in manual mode, N the
+  changes on the server not shown and M the comments not handed to Claude
+  (the user, 2026-11-26: "The selector should be one line"). It is a
+  `nav#sync-bar`, placed in line with the menu,
+  written by a script of its own in `styles/prick-review.html` before the
+  comment script

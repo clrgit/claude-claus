@@ -44,8 +44,11 @@ class Store:
 
 def wrap(name, page):
     if page[:200].lower().lstrip().startswith('<!doctype'): return page
-    return ('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-            '<script src="/_shim/claude-shim.js" data-artifact="%s"></script></head><body>\n%s\n</body></html>' % (name, page))
+    # the skeleton install-artifact on shared.example wraps a page in, byte for byte
+    return ('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">\n'
+            '<style>:root{color-scheme:light}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;'
+            'background:#faf9f5;color:#141413}img{max-width:100%%}[hidden]:not([hidden=until-found i]){display:none!important}</style>\n'
+            '<script src="/_shim/claude-shim.js" data-artifact="%s"></script></head><body>\n%s</body></html>\n' % (name, page))
 
 def handler(project, store):
     art = os.path.join(project, 'artifacts')
@@ -61,7 +64,7 @@ def handler(project, store):
             self.send_header('Cache-Control', 'no-store')
             for k, v in extra: self.send_header(k, v)
             self.end_headers()
-            self.wfile.write(body)
+            if self.command != 'HEAD': self.wfile.write(body)
         def err(self, status, code): self.send(status, {'code': code, 'message': code})
         def body(self):
             n = int(self.headers.get('Content-Length') or 0)
@@ -86,6 +89,7 @@ def handler(project, store):
         def route(self, method):
             u = urllib.parse.urlsplit(self.path); path = urllib.parse.unquote(u.path)
             parts = [p for p in path.split('/') if p]
+            if method == 'HEAD': method = 'GET'
             if parts[:1] == ['_api']: return self.api(method, parts[1:], urllib.parse.parse_qs(u.query))
             if method != 'GET': return self.err(405, 'bad_request')
             if path == '/_shim/claude-shim.js': return self.send(200, open(SHIM, 'rb').read(), 'text/javascript')
@@ -99,16 +103,18 @@ def handler(project, store):
             f = os.path.join(art, *parts) if len(parts) > 1 else os.path.join(art, parts[0], 'index.html')
             if not os.path.isfile(f): return self.err(404, 'not_found')
             if len(parts) == 1 or parts[1:] == ['index.html']:
-                return self.send(200, wrap(parts[0], open(f, encoding='utf-8').read()), 'text/html')
+                return self.send(200, wrap(parts[0], open(f, encoding='utf-8').read()), 'text/html',
+                                 [('Last-Modified', self.date_time_string(os.path.getmtime(f)))])
             self.send(200, open(f, 'rb').read(), mimetypes.guess_type(f)[0] or 'application/octet-stream')
         def do_GET(self): self.route('GET')
+        def do_HEAD(self): self.route('HEAD')
         def do_PUT(self): self.route('PUT')
         def do_PATCH(self): self.route('PATCH')
         def do_DELETE(self): self.route('DELETE')
     return H
 
-def serve(project, bind='0.0.0.0', port=8787):
+def serve(project, bind='127.0.0.1', port=8787):
     store = Store(project)
     s = ThreadingHTTPServer((bind, port), handler(project, store))
-    print('claus: serving %s/artifacts on http://%s:%d/' % (project, os.uname().nodename if bind == '0.0.0.0' else bind, port), flush=True)
+    print('claus: serving %s/artifacts on http://%s:%d/' % (project, 'localhost' if bind == '127.0.0.1' else bind, port), flush=True)
     s.serve_forever()

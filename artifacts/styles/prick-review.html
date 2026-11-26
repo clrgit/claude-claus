@@ -178,6 +178,16 @@
   #cm-store { font: 12px var(--mono); color: var(--muted); margin: 10px 0 0 }
   nav a .cnt { float: right; margin: 0; color: var(--accent) }
   .chip[title] { cursor: help }
+  /* the mode selector in the bottom left corner, one line in line with the menu and in the type of its entries:
+     "Live, Manual, Sync", the mode in bold, Sync grey in live mode and followed by its counts in manual mode */
+  nav#sync-bar { position: fixed; top: auto; bottom: 14px; left: 16px; width: 210px; z-index: 20; background: var(--bg);
+                 padding: 4px 8px 4px 10px; border-left: 0; white-space: nowrap; color: var(--muted) }
+  nav#sync-bar a { display: inline; padding: 0; border: 0; color: var(--ink) }
+  nav#sync-bar a:hover { color: var(--accent) }
+  nav#sync-bar a.on { font-weight: 700 }
+  nav#sync-bar a.off { color: var(--muted); opacity: .6; cursor: default }
+  nav#sync-bar .n { font: 12px var(--mono); color: var(--muted) }
+  nav#sync-bar .n.wait { color: var(--part); font-weight: 600 }
 </style>
 
 <div class="wrap">
@@ -240,6 +250,154 @@
       node.parentNode.replaceChild(frag, node);
     });
   })();
+</script>
+<script>
+// The mode of the page, chosen in the bottom left corner: Live or Manual.
+// What the reader does is saved in the store at once in both modes. The mode
+// says when it goes on to Claude. Live: at once. Manual: when Sync is
+// pressed; until then the session is not handed the comments made or changed
+// since the last Sync, and what changes on the server (answers, a new version
+// of the page) is not shown either, so the page stands still while it is
+// read. The mode belongs to the page, not to the browser: it is the document
+// `state` of the collection `sync` in the store, {mode, released}, where
+// `released` is the time of the last Sync. A session is handed a comment in
+// manual mode only when its updatedAt (or createdAt) is not after `released`
+// (`claus comments` does that)
+(function () {
+  if (!window.claude || !window.claude.use) return;
+  var real = window.claude.use.bind(window.claude), wrapped = null, state = null;
+  var mode = 'live', released = '';
+  var subs = [];           // subscriptions: { name, next, shown, held, heldSig, last }
+  var passFrom = 0, passTo = 0;     // after a sync, snapshots that arrive in this window are shown
+  var stamp = null, newer = false;  // the version of the page on the server, and whether it has changed
+
+  function sig(snap) { return JSON.stringify(snap.docs.map(function (d) { return [d.id, d.data()]; })); }
+  function byId(snap) { var m = {}; snap.docs.forEach(function (d) { m[d.id] = JSON.stringify(d.data()); }); return m; }
+  // The documents the server has changed, added or removed since the page last took them in
+  function incoming() {
+    var n = newer ? 1 : 0;
+    subs.forEach(function (s) {
+      if (!s.held || s.heldSig === s.shown) return;
+      var a = s.shownMap || {}, b = byId(s.held), k;
+      for (k in b) if (a[k] !== b[k]) n++;
+      for (k in a) if (!(k in b)) n++;
+    });
+    return n;
+  }
+  function passing() { var t = Date.now(); return mode === 'live' || (t >= passFrom && t < passTo); }
+  function wrap(db) {
+    state = db.collection('sync').doc('state');
+    db.collection('sync').onSnapshot(function (snap) {
+      snap.docs.forEach(function (d) {
+        if (d.id !== 'state') return;
+        var v = d.data() || {};
+        mode = v.mode === 'manual' ? 'manual' : 'live';
+        released = v.released || '';
+      });
+      show();
+    });
+    return { collection: function (name) {
+      var col = db.collection(name);
+      return {
+        doc: function (id) { return col.doc(id); },
+        onSnapshot: function (next, error) {
+          var sub = { name: name, next: next, shown: null, held: null, heldSig: null, last: null };
+          subs.push(sub);
+          return col.onSnapshot(function (snap) {
+            var g = sig(snap);
+            sub.last = snap;
+            if (sub.shown === null || passing()) { sub.shown = g; sub.shownMap = byId(snap); sub.held = null; next(snap); }
+            else { sub.held = snap; sub.heldSig = g; }
+            show();
+          }, error);
+        }
+      };
+    } };
+  }
+  window.claude.use = function (cap) {
+    if (cap !== 'db') return real(cap);
+    return wrapped || (wrapped = real('db').then(function (db) { return db ? wrap(db) : null; }));
+  };
+
+  // The comments of the reader that Claude has not been handed: made or
+  // changed after the last Sync
+  function waiting() {
+    var n = 0;
+    subs.forEach(function (s) {
+      if (s.name !== 'comments' || !s.last) return;
+      s.last.docs.forEach(function (d) {
+        var c = d.data() || {};
+        if (c.by !== 'claude' && c.text && !c.handled && String(c.updatedAt || c.createdAt || '') > released) n++;
+      });
+    });
+    return n;
+  }
+
+  // The version of the page itself: its ETag or Last-Modified
+  function probe() {
+    if (!/^https?:$/.test(location.protocol)) return Promise.resolve(null);
+    return fetch(location.pathname, { method: 'HEAD', cache: 'no-store' }).then(function (r) {
+      return r.ok ? (r.headers.get('etag') || r.headers.get('last-modified')) : null;
+    }, function () { return null; });
+  }
+  function typing() { var a = document.activeElement; return !!(a && /^(TEXTAREA|INPUT)$/.test(a.tagName)); }
+  function look() {
+    return probe().then(function (v) {
+      if (v && stamp && v !== stamp) newer = true;
+      if (v && !stamp) stamp = v;
+      show();
+    });
+  }
+
+  function put(m) {
+    mode = m; released = new Date().toISOString();
+    if (state) state.set({ mode: mode, released: released });
+    return look().then(function () {
+      if (newer && !typing()) { location.reload(); return; }
+      passFrom = Date.now(); passTo = passFrom + 9500;   // two polls of the store
+      subs.forEach(function (s) { if (s.held) { s.shown = s.heldSig; s.shownMap = byId(s.held); s.next(s.held); s.held = null; } });
+      show();
+    });
+  }
+
+  var bar = document.createElement('nav'); bar.id = 'sync-bar';
+  function link(text) {
+    var a = document.createElement('a');
+    a.href = '#'; a.textContent = text;
+    return a;
+  }
+  var bl = link('Live'), bm = link('Manual'), bs = link('Sync'), counts = document.createElement('span');
+  counts.className = 'n';
+  bar.appendChild(bl); bar.appendChild(document.createTextNode(', '));
+  bar.appendChild(bm); bar.appendChild(document.createTextNode(', '));
+  bar.appendChild(bs); bar.appendChild(counts);
+  bl.title = 'Live: your comments go on to Claude at once, and what changes on the server is shown as it arrives';
+  bm.title = 'Manual: your comments are saved but not handed to Claude, and the page stands still, until you press Sync';
+  function show() {
+    var manual = mode === 'manual', up = waiting(), down = incoming();
+    bl.className = manual ? '' : 'on'; bm.className = manual ? 'on' : '';
+    bs.className = manual ? '' : 'off';
+    counts.className = manual && (up || down) ? 'n wait' : 'n';
+    counts.textContent = manual ? ' (↓' + down + ', ↑' + up + ')' : '';
+    counts.title = manual ? down + ' change' + (down === 1 ? '' : 's') + ' on the server not shown here, ' + up + ' comment' + (up === 1 ? '' : 's') + ' of yours not handed to Claude' : '';
+    bs.title = manual ? 'Hand your comments to Claude and take in what has changed on the server' : 'Nothing to sync in live mode';
+  }
+  // in line with the menu
+  function place() {
+    var nav = document.querySelector('.wrap > nav'), r = nav && nav.getBoundingClientRect();
+    if (r && r.width) { bar.style.left = r.left + 'px'; bar.style.width = r.width + 'px'; }
+  }
+  bl.onclick = function (ev) { ev.preventDefault(); if (mode !== 'live') put('live'); };
+  bm.onclick = function (ev) { ev.preventDefault(); if (mode !== 'manual') put('manual'); };
+  bs.onclick = function (ev) { ev.preventDefault(); if (mode === 'manual') put('manual'); };
+  document.body.appendChild(bar);
+  place(); window.addEventListener('resize', place);
+  show();
+  look();
+  setInterval(function () {
+    look().then(function () { if (mode === 'live' && newer && !typing()) location.reload(); });
+  }, 15000);
+})();
 </script>
 <script>
 (function () {
