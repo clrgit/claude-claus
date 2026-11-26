@@ -1,7 +1,7 @@
-# The claus server: serves the web artifacts of a project (artifacts/NAME/)
-# from the local host, with the store interface of shared.example
-# (/_api/NAME/COLLECTION[/ID], see artifact-api in claude-artifacts), so a
-# page written for that server runs unchanged. The store is the SQLite file
+# The claus server: serves the pages of a project (tasks/TASK/pages/NAME/,
+# and artifacts/NAME/ when a project has ready-made ones) from the local
+# host, with a document store behind /_api/NAME/COLLECTION[/ID] that the
+# page reaches through window.claude.use('db'). The store is the SQLite file
 # .claus/store.db of the project. No security: anyone who reaches the port
 # reads and writes
 import json, mimetypes, os, re, sqlite3, threading, time, urllib.parse
@@ -45,7 +45,7 @@ class Store:
 
 def wrap(name, page):
     if page[:200].lower().lstrip().startswith('<!doctype'): return page
-    # the skeleton install-artifact on shared.example wraps a page in, byte for byte
+    # the skeleton a page fragment is wrapped in, the one the claude-artifacts tool uses
     return ('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">\n'
             '<style>:root{color-scheme:light}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;'
             'background:#faf9f5;color:#141413}img{max-width:100%%}[hidden]:not([hidden=until-found i]){display:none!important}</style>\n'
@@ -124,5 +124,7 @@ def handler(project, store):
 def serve(project, bind='127.0.0.1', port=8787):
     store = Store(project)
     s = ThreadingHTTPServer((bind, port), handler(project, store))
-    print('claus: serving %s/artifacts on http://%s:%d/' % (project, 'localhost' if bind == '127.0.0.1' else bind, port), flush=True)
+    pidfile = os.path.join(project, '.claus', 'server.pid')
+    open(pidfile, 'w').write(str(os.getpid()))
+    print('claus: serving the pages of %s on http://%s:%d/' % (project, 'localhost' if bind == '127.0.0.1' else bind, port), flush=True)
     s.serve_forever()

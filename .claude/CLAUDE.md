@@ -9,8 +9,8 @@
   line, then an empty line and `/claude` on the last line. No
   `Co-Authored-By` or other
   trailer (the user, 2026-11-26). Commit only when asked
-- Nothing of this project is published to danak (shared.example,
-  `publish-artifact`). The pages are served by the project's own server on
+- Nothing of this project is published to danak (`publish-artifact`).
+  The pages are served by the project's own server on
   localhost only: `bin/claus serve` in the project directory,
   http://localhost:8787/NAME/ (the user, 2026-11-26: "Don't publish
   anything to danak from now on. We use only our self-hosted service on

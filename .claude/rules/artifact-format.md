@@ -40,7 +40,9 @@ session to make all other sessions update their pages"
   the shared scripts, `artifacts/styles/tools/` the helper scripts
 - Each artifact has one owning session, written in its manifest (`owner`).
   Only the owner edits and publishes it; the other session sends requests
-- Published pages are at https://shared.example/NAME/. Publish with
+- (claude-claus: pages are not published; they are served on
+  http://localhost:8787/NAME/ and the store is http://localhost:8787/_api/.
+  The rest of this item is prick-lang's.) Publish with
   `publish-artifact artifacts/NAME` when the user asks. In the session that
   owns prick-lang-overview and prick-design-review the user has also said
   that a publish request passed on by the other session counts as theirs
@@ -145,7 +147,7 @@ edited by clicking on them and with a checkbox to apply them"
   script into the page, between the markers `<!--patches-->` and
   `<!--/patches-->`; `patches.py apply NAME` commits what the user has
   ticked and marks it in the store. The store is the collection `patches`
-  of the page (GET https://shared.example/_api/NAME/patches), one document
+  of the page (GET http://localhost:8787/_api/NAME/patches), one document
   per patch id with `message`, `apply` and `committed`
 - A session watches the patches of its pages as it watches the comments,
   and applies a ticked patch without asking again: the tick is the user's
@@ -370,7 +372,7 @@ that marks it as read or declined and greys or folds the box: "Add the rule"
   again. So a session does not reword a closed suggestion without a reason
 - How it is done: in the shared script, `closable`, `mark` and `showMarks`,
   with the selector `SUGGESTIONS`. The store is the collection `marks` of
-  the page (GET https://shared.example/_api/NAME/marks), one document per
+  the page (GET http://localhost:8787/_api/NAME/marks), one document per
   suggestion: `{item, label, closed}`, `item` as for a comment and `closed`
   the time or null
 
@@ -388,7 +390,7 @@ that marks it as read or declined and greys or folds the box: "Add the rule"
 - Keep commented text unchanged where possible. When it has to change, move
   the comment to the new text (see below) so it does not end under
   "Comments on text that has since changed"
-- The store: GET https://shared.example/_api/NAME/comments gives
+- The store: GET http://localhost:8787/_api/NAME/comments gives
   `{docs: [{id, data}], version}`. A comment is `{section, item, label,
   text, createdAt}`; `item` is `SECTION:HASH` of the text of the element it
   sits on (the section id alone for a heading), or `ANSWER-ID:N` for

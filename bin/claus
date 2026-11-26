@@ -1,26 +1,62 @@
 #!/usr/bin/env python3
-# claus - the command of claude-claus. Used from this repository for now.
+# claus - the command of claude-claus. Used from its repository for now.
+# Run it in the directory of a project.
 #
-#   claus [-p PAGE] comments [--all]     the comments that wait for an answer. In manual mode of the page
-#                                        only those the user has released with Sync
-#   claus [-p PAGE] answer ID [--asks N,N] [--yesno N,N]
-#                                        the text on stdin becomes the answer to comment ID,
-#                                        and the comment is marked handled. Paragraphs are
-#                                        separated by an empty line; --asks and --yesno take
-#                                        the numbers (from 0) of the paragraphs that wait for
-#                                        the user, --yesno those answered by yes or no
-#   claus [-p PAGE] move ID ITEM LABEL   point a comment at rewritten text
-#   claus [-p PAGE] tick COLLECTION ID.. write {read: TIME} (said) to documents
-#   claus usage [TRANSCRIPT-DIR]         tokens and calls of the sessions of a project
-#   claus serve [--port N] [--bind ADDR] serve artifacts/ of the current directory on localhost, with a local store
-#                                        (.claus/store.db) behind the interface of shared.example
-#   claus pull PAGE...                   copy the store of a page from CLAUS_STORE (set it to
-#                                        https://shared.example/_api) into the local one
-#
-# The store is CLAUS_STORE (default http://localhost:8787/_api, the claus server), the page -p or CLAUS_PAGE
-import json, os, ssl, sys, urllib.request, urllib.parse, datetime, glob, collections
+#   claus start [TASK] [--user-model M] [--worker-model M] [--new] [--dry-run]
+#                               take control of the project: (re)start its server, and run the
+#                               Claude session of TASK (default main) in this terminal. The
+#                               session talks to the user on --user-model (fable, opus or any
+#                               other model name; default fable) and hands the grunt work to its
+#                               worker agent on --worker-model (default opus). The session of
+#                               the task is resumed, or replaced by a new one when it was idle
+#                               for twelve hours (--new: always)
+#   claus stop                  stop the server of the project
+#   claus serve [--port N] [--bind ADDR]
+#                               serve the pages of the project on localhost, with the store
+#                               .claus/store.db behind /_api/PAGE/COLLECTION[/ID]
+#   claus task NAME             make tasks/NAME/ with README.md and conversation.md
+#   claus page NAME [--task T] [--title TEXT]
+#                               make the page tasks/T/pages/NAME/
+#   claus comments [--all]      the comments that wait for an answer, on every page (-p PAGE: on
+#                               one). In manual mode of a page only what the user has released
+#   claus answer ID [--asks N,N] [--yesno N,N]
+#                               the text on stdin becomes the answer to comment ID, which is
+#                               marked handled. Paragraphs are separated by an empty line;
+#                               --asks and --yesno take the numbers (from 0) of the paragraphs
+#                               that wait for the user, --yesno those answered by yes or no
+#   claus move ID ITEM LABEL    point a comment at rewritten text
+#   claus usage [TRANSCRIPT-DIR]
+#                               tokens and calls of the sessions of a project
+#   claus url                   the address of the server of the project
+import json, os, ssl, sys, urllib.request, urllib.parse, datetime, glob, collections, socket, subprocess, time, uuid
 
-STORE = os.environ.get('CLAUS_STORE', 'http://localhost:8787/_api')
+HERE = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+sys.path.insert(0, os.path.join(HERE, 'lib'))
+
+def root():
+    # the project: the nearest directory upwards that has .claus/, else the current one
+    d = os.getcwd()
+    while d != '/':
+        if os.path.isdir(os.path.join(d, '.claus')): return d
+        d = os.path.dirname(d)
+    return os.getcwd()
+
+def port(project, choose=False):
+    f = os.path.join(project, '.claus', 'port')
+    if os.path.exists(f): return int(open(f).read())
+    if not choose: return 8787
+    p = 8787
+    while True:
+        with socket.socket() as k:
+            if k.connect_ex(('127.0.0.1', p)) != 0: break
+        p += 1
+    os.makedirs(os.path.dirname(f), exist_ok=True); open(f, 'w').write(str(p))
+    return p
+
+def listening(p):
+    with socket.socket() as k: return k.connect_ex(('127.0.0.1', p)) == 0
+
+STORE = os.environ.get('CLAUS_STORE') or 'http://localhost:%d/_api' % port(root())
 CTX = ssl._create_unverified_context()
 
 def now(): return datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.000Z')
@@ -69,6 +105,86 @@ def usage(d):
             os.path.basename(f)[:8], len(c), sum(c) / 1e6, out / 1e3, sum(c) / len(c) / 1e3, max(c) / 1e3,
             ' '.join('%s %.0fM' % (k, v / 1e6) for k, v in sorted(b.items()))))
 
+def pages(project):
+    import claus_pages
+    return claus_pages.names(project)
+
+def task_dir(project, task):
+    d = os.path.join(project, 'tasks', task); new = not os.path.isdir(d)
+    os.makedirs(os.path.join(d, 'pages'), exist_ok=True)
+    today = datetime.date.today().isoformat()
+    for f, text in (('README.md', '# %s\n\nTask started %s. What the task is, where its files are, where the work stands\n' % (task, today)),
+                    ('conversation.md', '# %s, conversation\n\n## Abstract\n\n## Conclusions\n' % task)):
+        if not os.path.exists(os.path.join(d, f)): open(os.path.join(d, f), 'w').write(text)
+    idx = os.path.join(project, 'tasks', 'README.md')
+    if not os.path.exists(idx): open(idx, 'w').write('# Tasks\n\n| Task | Pages | What |\n|---|---|---|\n')
+    if new: open(idx, 'a').write('| %s | | |\n' % task)
+    return d
+
+def stop(project):
+    # stop the server of the project: the process named in .claus/server.pid
+    f = os.path.join(project, '.claus', 'server.pid')
+    if not os.path.exists(f): return False
+    try:
+        pid = int(open(f).read()); os.kill(pid, 15)
+    except (ValueError, ProcessLookupError): pid = None
+    os.remove(f)
+    return bool(pid)
+
+def start(a):
+    project = os.getcwd()
+    valued = ('--user-model', '--worker-model')
+    task = next((x for i, x in enumerate(a) if not x.startswith('--') and (i == 0 or a[i - 1] not in valued)), 'main')
+    model = a[a.index('--user-model') + 1] if '--user-model' in a else 'fable'
+    worker = a[a.index('--worker-model') + 1] if '--worker-model' in a else 'opus'
+    here = os.path.relpath(HERE, project)          # relative paths: the tool is used from the project it is in
+    dry = '--dry-run' in a
+    p = port(project, choose=not dry)
+    if not dry: task_dir(project, task)
+    if not dry:
+        stop(project)                               # the server is started anew, with the code as it is
+        for _ in range(30):
+            if not listening(p): break
+            time.sleep(0.1)
+        if listening(p): sys.exit('claus: port %d is held by something that is not the server of this project' % p)
+        log = open(os.path.join(project, '.claus', 'server.log'), 'a')
+        subprocess.Popen([sys.executable, os.path.join(here, 'bin', 'claus'), 'serve', '--port', str(p)], cwd=project,
+                         stdout=log, stderr=log, stdin=subprocess.DEVNULL, start_new_session=True)
+        for _ in range(30):
+            if listening(p): break
+            time.sleep(0.1)
+    url = 'http://localhost:%d' % p
+    # the session of the task: resumed, or a new one after twelve idle hours
+    f = os.path.join(project, '.claus', 'sessions.json')
+    sessions = json.load(open(f)) if os.path.exists(f) else {}
+    sid = sessions.get(task)
+    tr = os.path.expanduser('~/.claude/projects/%s/%s.jsonl' % (project.replace('/', '-'), sid))
+    fresh = '--new' in a or not sid or not os.path.exists(tr) or time.time() - os.path.getmtime(tr) > 12 * 3600
+    if fresh:
+        sid = str(uuid.uuid4()); sessions[task] = sid
+        if not dry: json.dump(sessions, open(f, 'w'), indent=1)
+    rules = open(os.path.join(HERE, 'plugin', 'skills', 'claus', 'SKILL.md')).read().split('---', 2)[2].strip()
+    prompt = ('%s\n\n## This session\n\nProject %s, task %s. The server is %s (pages at %s/NAME/, the list at %s/). '
+              'Run `claus` as a plain command. %s') % (rules, project, task, url, url, url,
+              'This is a new session: read the task files first.' if fresh else 'This session is resumed.')
+    w = open(os.path.join(HERE, 'template', 'worker.md')).read().split('\n\n', 1)
+    agents = {'worker': {'description': w[0].strip(), 'prompt': w[1].strip(), 'model': worker}}
+    cmd = ['claude', '--plugin-dir', os.path.join(here, 'plugin'), '--model', model, '--agents', json.dumps(agents),
+           '--autocompact', '150000', '--name', '%s-%s' % (os.path.basename(project), task), '--append-system-prompt', prompt]
+    cmd += ['--session-id', sid] if fresh else ['--resume', sid]
+    env = dict(os.environ, CLAUS_TASK=task, CLAUS_URL=url, CLAUS_STORE=url + '/_api',
+               PATH=os.path.join(here, 'bin') + os.pathsep + os.environ.get('PATH', ''))
+    print('claus: %s, task %s, %s session %s, user model %s, worker model %s, pages at %s/' % (
+        os.path.basename(project), task, 'new' if fresh else 'resumed', sid[:8], model, worker, url))
+    if dry: return print(' '.join(x if len(x) < 60 else '<%d characters>' % len(x) for x in cmd))
+    os.chdir(project); os.execvpe('claude', cmd, env)
+
+def find(i):
+    # the page a comment is on
+    for name in pages(root()):
+        if i in docs(name): return name
+    sys.exit('claus: no comment %s on any page' % i)
+
 def main(a):
     page = os.environ.get('CLAUS_PAGE')
     if a[:1] == ['-p']: page, a = a[1], a[2:]
@@ -76,21 +192,36 @@ def main(a):
     if cmd == 'usage':
         d = a[0] if a else os.path.expanduser('~/.claude/projects/' + os.getcwd().replace('/', '-'))
         return usage(d)
-    if cmd in ('serve', 'pull'):
-        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), 'lib'))
+    if cmd == 'start': return start(a)
+    if cmd == 'serve':
         import claus_server
-        if cmd == 'serve':
-            opt = lambda k, d: a[a.index(k) + 1] if k in a else d
-            return claus_server.serve(os.getcwd(), opt('--bind', '127.0.0.1'), int(opt('--port', 8787)))
-        st = claus_server.Store(os.getcwd())
-        for name in a:
-            n = 0
-            for coll in ('comments', 'patches', 'marks', 'said', 'sync'):
-                for d in call('GET', name, coll)['docs']:
-                    st.write(name, coll, d['id'], d['data']); n += 1
-            print('pulled', name, n, 'documents')
+        opt = lambda k, d: a[a.index(k) + 1] if k in a else d
+        return claus_server.serve(os.getcwd(), opt('--bind', '127.0.0.1'), int(opt('--port', port(os.getcwd(), choose=True))))
+    if cmd == 'stop': return print('claus: server stopped' if stop(root()) else 'claus: no server of this project runs')
+    if cmd == 'url': return print('http://localhost:%d/' % port(root()))
+    if cmd == 'task': return print(task_dir(root(), a[0]))
+    if cmd == 'page':
+        opt = lambda k, d: a[a.index(k) + 1] if k in a else d
+        name = a[0]; task = opt('--task', os.environ.get('CLAUS_TASK', 'main')); title = opt('--title', name)
+        d = os.path.join(task_dir(root(), task), 'pages', name)
+        if os.path.exists(d): sys.exit('claus: %s exists' % d)
+        os.makedirs(d); today = datetime.date.today().isoformat()
+        json.dump({'name': name, 'title': title, 'h1': title, 'nav': name, 'eyebrow': '%s &middot; %s &middot; %s' % (os.path.basename(root()), task, today),
+                   'lede': '', 'labels': {}}, open(os.path.join(d, 'page.json'), 'w'), indent=1)
+        open(os.path.join(d, '01-updates.html'), 'w').write('<h2 id="updates">Updates</h2>\n<p>The latest changes to this page. Everything before them is in <a href="#changes">All changes</a> at the end</p>\n<ul>\n  <li>The first version of the page</li>\n</ul>\n')
+        open(os.path.join(d, '99-changes.html'), 'w').write('<h2 id="changes">All changes</h2>\n<p>Every correction to what this page says, newest first</p>\n<div class="tw"><table>\n  <tr><th>Version</th><th>Date</th><th>What changed</th></tr>\n  <tr><td>1</td><td>%s</td><td>The first version</td></tr>\n</table></div>\n' % today)
+        return print('%s\nhttp://localhost:%d/%s/' % (d, port(root(), choose=True), name))
+    if cmd == 'comments' and not page:
+        for name in pages(root()):
+            held = []; rows = list(waiting(name, '--all' in a, held))
+            if rows or held: print('== %s' % name)
+            for i, c in rows:
+                print('%s on %s "%s"%s:\n    %s' % (i, c.get('item'), (c.get('label') or '')[:50], ' [%s]' % c['choice'] if c.get('choice') else '',
+                                                  c['text'].replace('\n', '\n    ')))
+            if held: print('(%d more held back: the page is in manual mode and they are not synced)' % len(held))
         return
-    if cmd == 'help' or not page: return print(open(__file__).read().split('\nimport')[0])
+    if cmd in ('answer', 'move') and not page and a: page = find(a[0])
+    if cmd == 'help' or not page: return print(open(os.path.realpath(__file__)).read().split('\nimport')[0])
     if cmd == 'comments':
         held = []
         for i, c in waiting(page, '--all' in a, held):

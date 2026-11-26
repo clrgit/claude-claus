@@ -79,8 +79,12 @@ def render(project, name, renumber=False):
 # What the session of a page has said to the user and what it is doing, read
 # from its transcript: no call of the session is spent on it
 _cache = {}
-def transcript(project, meta):
+def transcript(project, meta, task=None):
     d = os.path.expanduser(meta.get('transcripts') or '~/.claude/projects/' + project.replace('/', '-'))
+    f = os.path.join(project, '.claus', 'sessions.json')
+    if task and os.path.exists(f):
+        t = os.path.join(d, '%s.jsonl' % json.load(open(f)).get(task))
+        if os.path.exists(t): return t
     fs = glob.glob(os.path.join(d, '*.jsonl'))
     return max(fs, key=os.path.getmtime) if fs else None
 
@@ -92,7 +96,7 @@ def when(t):
 
 def session(project, name):
     d = source(project, name); meta = json.load(open(os.path.join(d, 'page.json')))
-    f = transcript(project, meta)
+    f = transcript(project, meta, os.path.basename(os.path.dirname(os.path.dirname(d))))
     if not f: return {'pieces': [], 'activity': []}
     key = (f, os.path.getmtime(f), os.path.getsize(f))
     if _cache.get(name, (None,))[0] == key: return _cache[name][1]
