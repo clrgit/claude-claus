@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+# claus - the command of claude-claus. Used from this repository for now.
+#
+#   claus [-p PAGE] comments [--all]     the comments that wait for an answer, one per line
+#   claus [-p PAGE] answer ID [--asks N,N] [--yesno N,N]
+#                                        the text on stdin becomes the answer to comment ID,
+#                                        and the comment is marked handled. Paragraphs are
+#                                        separated by an empty line; --asks and --yesno take
+#                                        the numbers (from 0) of the paragraphs that wait for
+#                                        the user, --yesno those answered by yes or no
+#   claus [-p PAGE] move ID ITEM LABEL   point a comment at rewritten text
+#   claus [-p PAGE] tick COLLECTION ID.. write {read: TIME} (said) to documents
+#   claus usage [TRANSCRIPT-DIR]         tokens and calls of the sessions of a project
+#   claus serve [--port N] [--bind ADDR] serve artifacts/ of the current directory, with a local store
+#                                        (.claus/store.db) behind the interface of shared.example
+#   claus pull PAGE...                   copy the store of a page from shared.example into the local one
+#
+# The store is CLAUS_STORE (default https://shared.example/_api), the page -p or CLAUS_PAGE
+import json, os, ssl, sys, urllib.request, urllib.parse, datetime, glob, collections
+
+STORE = os.environ.get('CLAUS_STORE', 'https://shared.example/_api')
+CTX = ssl._create_unverified_context()
+
+def now(): return datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.000Z')
+
+def call(method, page, path, body=None):
+    url = '%s/%s/%s' % (STORE, urllib.parse.quote(page), path)
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(url, data=data, method=method, headers={'Content-Type': 'application/json'})
+    with urllib.request.urlopen(req, context=CTX, timeout=20) as r:
+        raw = r.read()
+        return json.loads(raw) if raw else None
+
+def docs(page, collection='comments'):
+    return {d['id']: d['data'] for d in call('GET', page, collection)['docs'] if not d.get('deleted')}
+
+def waiting(page, every=False):
+    items = docs(page)
+    answered = {c.get('replyTo') for c in items.values() if c.get('by') == 'claude'}
+    for i, c in sorted(items.items(), key=lambda x: x[1].get('createdAt', '')):
+        if c.get('by') == 'claude' or not c.get('text'): continue
+        if not every and (c.get('handled') or i in answered): continue
+        yield i, c
+
+def usage(d):
+    # tokens sent and written per session, by the size of the context of the call
+    for f in sorted(glob.glob(os.path.join(d, '*.jsonl')), key=os.path.getsize, reverse=True):
+        seen = {}; out = 0
+        for line in open(f):
+            try: e = json.loads(line)
+            except Exception: continue
+            m = e.get('message') or {}; u = m.get('usage') or {}
+            if e.get('type') != 'assistant' or not m.get('id') or m['id'] in seen or not str(m.get('model', '')).startswith('claude'): continue
+            seen[m['id']] = sum(u.get(k, 0) or 0 for k in ('input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens'))
+            out += u.get('output_tokens', 0) or 0
+        c = list(seen.values())
+        if not c: continue
+        b = collections.Counter(); 
+        for x in c: b['<200K' if x < 2e5 else '200-500K' if x < 5e5 else '>500K'] += x
+        print('%s  calls %5d  sent %7.1fM  written %6.0fK  mean %4.0fK  max %4.0fK  %s' % (
+            os.path.basename(f)[:8], len(c), sum(c) / 1e6, out / 1e3, sum(c) / len(c) / 1e3, max(c) / 1e3,
+            ' '.join('%s %.0fM' % (k, v / 1e6) for k, v in sorted(b.items()))))
+
+def main(a):
+    page = os.environ.get('CLAUS_PAGE')
+    if a[:1] == ['-p']: page, a = a[1], a[2:]
+    cmd, a = (a[0], a[1:]) if a else ('help', [])
+    if cmd == 'usage':
+        d = a[0] if a else os.path.expanduser('~/.claude/projects/' + os.getcwd().replace('/', '-'))
+        return usage(d)
+    if cmd in ('serve', 'pull'):
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), 'lib'))
+        import claus_server
+        if cmd == 'serve':
+            opt = lambda k, d: a[a.index(k) + 1] if k in a else d
+            return claus_server.serve(os.getcwd(), opt('--bind', '0.0.0.0'), int(opt('--port', 8787)))
+        st = claus_server.Store(os.getcwd())
+        for name in a:
+            n = 0
+            for coll in ('comments', 'patches', 'marks', 'said'):
+                for d in call('GET', name, coll)['docs']:
+                    st.write(name, coll, d['id'], d['data']); n += 1
+            print('pulled', name, n, 'documents')
+        return
+    if cmd == 'help' or not page: return print(open(__file__).read().split('\nimport')[0])
+    if cmd == 'comments':
+        for i, c in waiting(page, '--all' in a):
+            print('%s on %s "%s"%s:\n    %s' % (i, c.get('item'), (c.get('label') or '')[:50], ' [%s]' % c['choice'] if c.get('choice') else '',
+                                              c['text'].replace('\n', '\n    ')))
+    elif cmd == 'answer':
+        i = a[0]; c = docs(page)[i]; items = docs(page); n = 1
+        while '%s-r%d' % (i, n) in items: n += 1
+        d = {'section': c['section'], 'item': c.get('item'), 'label': c.get('label'), 'text': sys.stdin.read().strip(),
+             'createdAt': now(), 'by': 'claude', 'replyTo': i}
+        for k in ('asks', 'yesno'):
+            if '--' + k in a: d[k] = [int(x) for x in a[a.index('--' + k) + 1].split(',') if x != '']
+        if 'yesno' in d and 'asks' not in d: d['asks'] = d['yesno']
+        if 'asks' not in d: d['asks'] = []
+        call('PUT', page, 'comments/%s-r%d' % (i, n), d)
+        call('PATCH', page, 'comments/' + i, {'handled': now()})
+        print('answered', i)
+    elif cmd == 'move':
+        call('PATCH', page, 'comments/' + a[0], {'item': a[1], 'label': a[2]}); print('moved', a[0])
+    elif cmd == 'tick':
+        for i in a[1:]: call('PUT', page, '%s/%s' % (a[0], i), {'read': now()})
+        print('ticked', len(a) - 1)
+
+main(sys.argv[1:])

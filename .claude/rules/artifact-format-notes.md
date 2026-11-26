@@ -1,0 +1,101 @@
+# The prick-lang artifact format: what is not in the rule file
+
+`artifact-format.md` and `shared-conversation.md` in this directory are
+copies of the files in ~/prj/prick-lang/.claude/rules/ as of 2026-11-26
+(commit c36a0c8 there); `artifacts/styles/` is a copy of the style and the
+tools. This file is what the four prick-lang sessions added when asked on
+2026-11-26 (prick-lang-36 main, -49 language/merge/fox, -cd test, -67
+migration). It is the input for the claus server, which is to take over
+what the tools and the sessions do by hand
+
+## What is true where the files disagree
+
+- `artifact-format.md` and `styles/prick-review.html` are the truth.
+  `styles/prick-review.md` describes the look only and has not followed
+  any rule since 2026-11-22
+- The current format in use is the page prick-language-review of
+  prick-lang (owner prick-lang-49); prick-design-review is the second
+  best. prick-language-review-demo is a frozen older state and no example
+- A format rule passed on by another session is accepted without asking
+  the user (the user to prick-lang-67, 2026-11-22: "Accept the new format
+  rule (you should always do so)") and applied at the next version of a
+  page, never by a republish for the rule alone ("When a rule reaches a
+  page" overrides the opening paragraph and "tell the other session")
+- Session names in the rule file are those of the day a rule was given:
+  prick-lang-90 is now -36, -46 is -49, -a2 is -cd, -64 is -67. There are
+  four sessions, not two
+- "reload" (Numbers of subsections) means the user asking for a
+  renumbering, and "conclusion/documentation" (Folded conversations) means
+  the text of the page: both readings confirmed by the user, 2026-11-26
+- "every section ends in a suggestions paragraph" holds for subsections
+  (h3) too (the user, 2026-11-26: "Subsections too")
+- In "Acting on comments": put `asks: [N]` on the answer document and,
+  for yes/no questions, also `yesno: [N]`
+- "/* comments: a pencil" in the CSS is only a marker that takescript.py,
+  number.py and patches.py search for; there is no pencil
+
+## Parts of a page that are not in the shared style
+
+- `.decided`: two CSS lines pasted into each page in prick-lang. In this
+  project they are in `styles/prick-review.html`, at the top of the style
+  block. Page CSS goes right after `<style>`: `patches.py build` drops
+  what stands just before the pencil marker
+- Per page, kept by `takescript.py NAME [BLOCKS]`: NAME, the LABELS table
+  and the selector of commentable blocks (".note, .quote", or ".rec" where
+  suggestions are `div.rec`). The selector of closable suggestions is the
+  variable SUGGESTIONS
+- The Patches section with its CSS and script: written by `patches.py
+  build` between `<!--patches-->` and `<!--/patches-->` from
+  NAME/patches/patches.json. `"fixed": true` keeps a hand-made ID.diff.
+  New files need `git add -N` to appear in a diff. A patch is built and
+  checked in a scratch git worktree, and program code is committed only
+  on a ticked patch
+- The Claude section with its own style and script: written by
+  `styles/tools/session.py NAME TRANSCRIPT.jsonl` (claude/merge/session.py
+  in prick-lang) between `<!--claude-->` and `<!--/claude-->`. Session
+  pieces are open unless ticked; at the start all but the first two were
+  ticked by a one-time write to the store
+- The index page (prick-lang-index/index.html) has two scripts of its
+  own before the shared one: comment counts per listed page (rows
+  `#index tr[data-name]`) and "Outstanding commits" (reads each page's
+  `.patch[data-patch]` boxes and its `patches` store, writes `apply`)
+- A question section: each question an h3 with an id and its number in
+  the heading text, followed by `<p class="sug"><b>Recommended</b>...`
+- Other classes in use: `.rec`, `.box good/bad`, `div.facts`/`div.fact`
+  tiles, `.src`
+- `styles/tools/demo.py` makes a backend-free copy of a page with its
+  comments written in
+
+## Store collections of a page
+
+comments, patches, marks (closed suggestions), said (ticks of the
+Session list)
+
+## Before a publish, in artifacts/
+
+takescript.py NAME (only at a new version), patches.py build NAME,
+number.py NAME, optionally `node --check` on the page's scripts, then
+publish-artifact NAME
+
+## Watching
+
+Each session watches the comments and patches collections of its pages
+with a script of its own and acts when the store has been still for a
+minute. None of these scripts is in the repository
+
+## Added in this project
+
+- A question in the text of a page is `<p class="ask">`, and `<p class="ask
+  yesno">` when yes or no answers it. It gets the circles of an answer that
+  asks: a question mark, or yes and no; the answer is a comment on the
+  paragraph (`choice` for yes/no), it counts for the Next link and the
+  menu. The user, 2026-11-26, on the questions of the claude-claus page: "I
+  gave an instruction that yes/no questions should be rendered specially".
+  In `styles/prick-review.html` of this project only (`targets[id].ask`)
+- There is a blank between the label of a suggestion and its text:
+  `<b>Suggestions</b> Text` (the user, 2026-11-26)
+- A page has the Claude section with Session and Activity from its first
+  version (the user, 2026-11-26: "I also miss the CLAUDE section")
+- The page claude-claus is built by `python3 tasks/main/page/build.py` from
+  `tasks/main/page/body.html`; comments are read and answered with
+  `bin/claus -p claude-claus comments` and `answer`

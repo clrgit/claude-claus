@@ -1,0 +1,5 @@
+.claus/
+__pycache__/
+*.artifact.tar.gz
+artifacts/*/
+!artifacts/styles/
