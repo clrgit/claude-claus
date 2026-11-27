@@ -248,3 +248,35 @@ minute. None of these scripts is in the repository
   own: the question is. The counts in the menu do not include suggestions.
   The last two points are the session's reading. In `template/review.html`:
   the class `open-sug`, set by `showMarks`, and `askAbove`
+- A comment of the user that has been handed to Claude and has no answer
+  in what the page shows has a turning circle at its right until the
+  answer arrives (the user, 2026-11-26: "your answer has not come yet.
+  Mark my comment as processing until it arrives"). Handed is: the page is
+  in live mode, or the comment is not newer than the last Sync or Send. So
+  after Send, where the page stands still, the circle turns until Sync
+  shows the answer. Nothing is written to the store for it. In
+  `template/review.html`: `window.clausSync.handed`, the event
+  `claus-sync`, the class `cm-line handed` in `comment`
+- The readings marked as the session's for the mode selector (both bold
+  in manual mode, the entering click does nothing else), the menu count
+  of waiting paragraphs and "following" entries of the Session list are
+  confirmed by the user, 2026-11-26
+- The green count of a section in the menu includes the comments of the
+  user that are handed to Claude and not answered, beside the paragraphs
+  with `waits` (the user, 2026-11-26: "the waiting answers to my input
+  doesnt show up in the section counts"). In `template/review.html`:
+  `busy` in `render`
+- The count of a section in the menu includes everything in it that waits
+  for the user: the unticked paragraphs of answers, the questions and the
+  open suggestions, so the counts add up to the number of the Next link
+  (the user, 2026-11-26: "The section count should include anything
+  requiring input"). This replaces "The counts in the menu do not include
+  suggestions" above. In `template/review.html`: `menuOpen`, called by
+  `showMarks`, with `lastOpen` from `render`
+- The Session list of a page holds the exchanges of the earlier sessions
+  of its task as well, oldest last: the transcripts named under "Earlier
+  sessions" in the README of the task. So what a session said last
+  before it was replaced by a refresh is still on the page (the user,
+  2026-11-27, after a replacement: the page "doesn't seems to include
+  your comments and changes"; that this is what was meant is the
+  session's reading). In `lib/claus_pages.py`: `earlier`, `parse`

@@ -46,7 +46,8 @@ and the worker do what does not need you
 - Start a new worker for every brief; continue one only for the same piece
   of work. Do not do yourself what you have handed over
 - A report can be wrong in a confident tone. When a decision rests on a
-  report you did not check, say so
+  report you did not check, say so. Before you tell the user something as
+  a fact on the ground of a report, read its evidence file
 
 ## Pages
 

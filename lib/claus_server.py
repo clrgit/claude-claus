@@ -14,8 +14,8 @@ import calendar, glob, html, json, mimetypes, os, re, signal, sqlite3, subproces
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import claus_pages
 
-HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SHIM = os.path.join(HERE, 'template', 'claude-shim.js')
+import claus_paths
+SHIM = claus_paths.template('claude-shim.js')
 NAME = re.compile(r'^[A-Za-z0-9_.-]+$')
 lock = threading.Lock()
 
@@ -113,10 +113,63 @@ def turn_tasks(project):
         d = os.path.dirname(d); out.setdefault(os.path.basename(os.path.dirname(os.path.dirname(d))), []).append(os.path.basename(d))
     return out
 
+TOKENS = (('in', 'input_tokens', 'inputTokens'), ('cache-read', 'cache_read_input_tokens', 'cacheReadInputTokens'),
+          ('cache-write', 'cache_creation_input_tokens', 'cacheCreationInputTokens'), ('out', 'output_tokens', 'outputTokens'))
+
+def turn_requests(project, sid, started):
+    # the model requests of this turn: distinct assistant message ids in the transcript of the session (and of its
+    # agents) from the start of the turn on; None when there is no transcript
+    d = os.path.expanduser('~/.claude/projects/' + re.sub(r'[^A-Za-z0-9]', '-', project))
+    main = os.path.join(d, sid + '.jsonl')
+    if not os.path.isfile(main): return None, None
+    def count(f):
+        seen = set()
+        try:
+            for line in open(f, encoding='utf-8', errors='replace'):
+                try: e = json.loads(line)
+                except ValueError: continue
+                m = e.get('message') if isinstance(e, dict) else None
+                if (e.get('type') == 'assistant' and isinstance(m, dict) and m.get('id')
+                        and str(e.get('timestamp', ''))[:19] >= started[:19]): seen.add(m['id'])
+        except OSError: pass
+        return len(seen)
+    agents = [f for f in glob.glob(os.path.join(d, sid, 'subagents', '*.jsonl')) if os.path.getmtime(f) >= time.time() - TURN_TIMEOUT - 60]
+    return count(main), sum(count(f) for f in agents)
+
+def turn_figures(project, r, started):
+    # the fields of a turns.log line that count the turn alone. usage and num_turns of the json result are those of
+    # this claude -p run; total_cost_usd and modelUsage add up the whole session, over every resume (evidence
+    # tasks/main/evidence/turn-cost.txt). So the cost of the turn is the session's total less the total logged at
+    # the turn before (session-cost of the last line with the same session), or the total when modelUsage holds no
+    # more tokens than usage (a new session)
+    sid = r.get('session_id') if isinstance(r.get('session_id'), str) and NAME.match(r.get('session_id')) else None
+    u = r.get('usage') if isinstance(r.get('usage'), dict) else {}
+    out = ['session %s' % (sid or '-')]
+    if sid:
+        req, agents = turn_requests(project, sid, started)
+        out.append('requests %s' % ('-' if req is None else req))
+        if agents: out.append('agent-requests %d' % agents)
+    out += ['%s %s' % (k, u.get(a, '-')) for k, a, _ in TOKENS]
+    out.append('turns %s' % r.get('num_turns', '-'))
+    total = r.get('total_cost_usd')
+    if not isinstance(total, (int, float)): return out + ['cost -']
+    mu = [m for m in (r.get('modelUsage') or {}).values() if isinstance(m, dict)] if isinstance(r.get('modelUsage'), dict) else []
+    whole = sum(sum(m.get(b, 0) or 0 for m in mu) for _, _, b in TOKENS)
+    alone = sum(u.get(a, 0) or 0 for _, a, _ in TOKENS)
+    cost = None
+    if mu and whole <= alone: cost = total
+    elif sid:
+        try:
+            for line in reversed(open(os.path.join(project, '.claus', 'turns.log'), encoding='utf-8').read().splitlines()):
+                m = re.search(r' session %s .* session-cost \$([0-9.]+)' % re.escape(sid), line)
+                if m: cost = total - float(m.group(1)); break
+        except OSError: pass
+    return out + ['cost %s' % ('$%.4f' % cost if cost is not None else '?'), 'session-cost $%.4f' % total]
+
 def turn_run(project, store, port, task, ids):
     t0 = time.time(); started = now(); fields = []
     try:
-        cmd = [sys.executable, os.path.join(HERE, 'bin', 'claus'), 'start', task, '--turn', '--port', str(port)]
+        cmd = [sys.executable, claus_paths.COMMAND, 'start', task, '--turn', '--port', str(port)]
         try:
             p = subprocess.Popen(cmd, cwd=project, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
                                  text=True, start_new_session=True)
@@ -129,10 +182,8 @@ def turn_run(project, store, port, task, ids):
         try: r = json.loads(out)
         except ValueError: r = {}
         if not isinstance(r, dict): r = {}
-        cost = r.get('total_cost_usd') if code == '0' else None     # a failed claude may print those of the run before
-        fields += ['seconds %d' % (time.time() - t0), 'exit %s' % code,
-                   'cost %s' % ('$%.4f' % cost if isinstance(cost, (int, float)) else '-'), 'turns %s' % (r.get('num_turns', '-') if code == '0' else '-'),
-                   'comments %d' % len([x for x in ids if not x[1].startswith(REFRESH + ' ')])]
+        fields += ['seconds %d' % (time.time() - t0), 'exit %s' % code] + turn_figures(project, r if code == '0' else {}, started) + [
+                   'comments %d' % len([x for x in ids if not x[1].startswith(REFRESH + ' ')])]   # {}: a failed claude may print those of the run before
         if any(x[1].startswith(REFRESH + ' ') for x in ids): fields.append('refresh %s' % ','.join(sorted(n for n, i in ids if i.startswith(REFRESH + ' '))))
         left = set()
         for name in {n for n, _ in ids}:

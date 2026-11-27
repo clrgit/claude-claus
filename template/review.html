@@ -129,6 +129,7 @@
   .cm-x:hover, .cm-x:focus-visible { opacity: 1; color: var(--miss) }
   .cm-orphans { font: 600 11.5px var(--mono); text-transform: uppercase; letter-spacing: .06em;
                 color: var(--muted); margin: 14px 0 2px }
+  .cm-line.handed > .cm-wing.busy { align-self: center; margin-left: 8px }
   .cm-line.closed .cm-item { font-style: italic; cursor: default; border-left-color: var(--line) }
   .cm-ans { display: flex; align-items: flex-start; gap: 8px; margin: 3px 0; border-left: 3px solid transparent;
             padding: 3px 0 3px 9px; border-radius: 0 4px 4px 0 }
@@ -160,6 +161,9 @@
   h1 > .cm-refresh { width: 32px; height: 32px; margin-left: 12px; vertical-align: 2px; background: transparent; color: var(--muted) }
   h1 > .cm-refresh svg { width: 20px; height: 20px }
   h1 > .cm-refresh.busy svg { display: none }
+  /* the time of the last refresh, right of the mark: drawn from data-when by CSS, so it is not in the text of the h1 that comments hash on */
+  h1 > .cm-refreshed { font-size: 13px; font-weight: 400; color: var(--muted); margin-left: 6px; vertical-align: 6px; cursor: default; white-space: nowrap }
+  h1 > .cm-refreshed::after { content: attr(data-when) }
   /* the earlier versions of a regenerated page, at its bottom, and the line on top of such a version */
   .versions, .version-note { font-size: 13px; color: var(--muted); margin: 28px 0 8px }
   .version-note { margin: 0 0 6px }
@@ -314,7 +318,7 @@
         mode = v.mode === 'manual' ? 'manual' : 'live';
         released = v.released || '';
       });
-      show(); paint();
+      show(); paint(); told();
     });
     asking = db.collection('sync').doc('refresh');
     return { collection: function (name) {
@@ -372,10 +376,14 @@
 
   // Hand the comments to Claude: the time of now is the mark up to which a
   // session is given them
+  // For the comment script: whether a comment has been handed to Claude, and
+  // a word when that may have changed
+  window.clausSync = { handed: function (c) { return mode !== 'manual' || String(c.updatedAt || c.createdAt || '') <= released; } };
+  function told() { document.dispatchEvent(new Event('claus-sync')); }
   function release(m) {
     mode = m; released = new Date().toISOString();
     var saved = state ? state.set({ mode: mode, released: released }) : Promise.resolve();
-    show();
+    show(); told();
     return saved;
   }
   // Take in what has changed on the server: a new version of the page, or
@@ -459,6 +467,13 @@
     rf.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">' +
                    '<path d="M20 12a8 8 0 1 1-2.35-5.65"/><path d="M20 4v5h-5"/></svg>';
     h1.appendChild(rf);
+    if (window.CLAUS_REFRESHED) {                  // the newest copy in .history/ of the page, set by the server
+      var rd = document.createElement('span'); rd.className = 'cm-refreshed';
+      rd.setAttribute('data-when', 'refreshed ' + window.CLAUS_REFRESHED);
+      rd.title = 'The time of the last regeneration of the page; the earlier versions are linked at the bottom';
+      rd.addEventListener('click', function (ev) { ev.stopPropagation(); });   // not commentable
+      h1.appendChild(rd);
+    }
     paint();
     rf.addEventListener('click', function (ev) {
       ev.preventDefault(); ev.stopPropagation();
@@ -624,6 +639,26 @@
     }
     return said && (!own || !!over[id]);
   }
+  // The count of a section in the menu: everything in it that waits for the
+  // reader. The paragraphs of answers and the questions (counted by render,
+  // `lastOpen`) and the open suggestions, the places the Next link stops at
+  var lastOpen = {};
+  function menuOpen() {
+    var sug = {}, sec = null;
+    Array.prototype.forEach.call(document.querySelectorAll('h2[id], .open-sug'), function (e) {
+      if (e.tagName === 'H2') sec = e.id;
+      else if (sec && e.offsetParent !== null) sug[sec] = (sug[sec] || 0) + 1;
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('nav a'), function (a) {
+      var id = (a.getAttribute('href') || '').slice(1), n = (lastOpen[id] || 0) + (sug[id] || 0);
+      Array.prototype.forEach.call(a.querySelectorAll('.wait'), function (x) { x.remove(); });
+      a.classList.toggle('waiting', !!n);
+      if (!n) return;
+      var w = el('span', 'wait', '\u25cf ' + n);
+      w.title = n + ' place' + (n === 1 ? '' : 's') + ' in this section wait' + (n === 1 ? 's' : '') + ' for you: an answer from Claude to tick off, a question, or a suggestion to answer by yes or no';
+      a.insertBefore(w, a.querySelector('.busy-n, .cnt'));
+    });
+  }
   function showMarks() {
     Object.keys(closers).forEach(function (id) {
       var c = closers[id], pick = choice(id), old = !!(marks[id] && marks[id].closed);
@@ -642,6 +677,7 @@
       c.no.title = no ? 'You answered no. Click to take it back' : 'No: not now';
       c.yes.setAttribute('aria-label', c.yes.title); c.no.setAttribute('aria-label', c.no.title);
     });
+    menuOpen();
   }
 
   (function scan() {
@@ -712,6 +748,15 @@
     }
     item.title = 'Click to edit';
     item.onclick = function () { edit(id, item); };
+    // Handed to Claude and not answered in what the page shows: a turning
+    // circle until the answer arrives
+    if (c.text && c.by !== 'claude' && window.clausSync && window.clausSync.handed(c)) {
+      var busy = el('span', 'cm-wing busy');
+      busy.style.animationDelay = -(Date.now() % 900) + 'ms';
+      busy.title = 'Handed to Claude; the answer has not come yet';
+      line.className = 'cm-line handed';
+      line.appendChild(busy);
+    }
     var x = el('button', 'cm-x', '×');
     x.type = 'button';
     x.title = 'Delete this comment';
@@ -1232,6 +1277,13 @@
       var s = heads[c.section] ? c.section : 'top';
       paragraphs(id).forEach(function (t, i) { if (waiting(id, i, by)) open[s] = (open[s] || 0) + 1; if (pending(id, i)) busy[s] = (busy[s] || 0) + 1; });
     });
+    // and the comments of the reader that are handed to Claude and not answered
+    Object.keys(items).forEach(function (id) {
+      var c = items[id];
+      if (!c || !c.text || c.by === 'claude' || closed(id) || !(window.clausSync && window.clausSync.handed(c))) return;
+      var s = heads[c.section] ? c.section : 'top';
+      busy[s] = (busy[s] || 0) + 1;
+    });
     Object.keys(targets).forEach(function (key) { fill(targets[key], by[key] || [], by); fold(key, targets[key], by); over[key] = !!settled(key, by); });
     // The questions in the text of the page: a question mark, or a circle for
     // yes and one for no, until the user has answered with a comment
@@ -1264,19 +1316,14 @@
       fill({ box: box, quote: true }, lost[s], by);
       show(box, true);
     });
+    lastOpen = open;
     showMarks();
     Array.prototype.forEach.call(document.querySelectorAll('nav a'), function (a) {
       var id = (a.getAttribute('href') || '').slice(1);
-      Array.prototype.forEach.call(a.querySelectorAll('.cnt, .wait, .busy-n'), function (x) { x.remove(); });
-      a.classList.toggle('waiting', !!open[id]);
-      if (open[id]) {
-        var w = el('span', 'wait', '● ' + open[id]);
-        w.title = open[id] + ' paragraph' + (open[id] === 1 ? '' : 's') + ' of answers from Claude, or questions, not yet ticked off or answered';
-        a.appendChild(w);
-      }
+      Array.prototype.forEach.call(a.querySelectorAll('.cnt, .busy-n'), function (x) { x.remove(); });
       if (busy[id]) {
         var b = el('span', 'busy-n', '◌ ' + busy[id]);
-        b.title = busy[id] + ' paragraph' + (busy[id] === 1 ? '' : 's') + ' in which Claude is waiting for something';
+        b.title = busy[id] + ' place' + (busy[id] === 1 ? '' : 's') + ' in progress: a comment of yours that Claude has not answered yet, or a paragraph in which Claude is waiting for something';
         a.appendChild(b);
       }
       if (counts[id]) {
@@ -1337,6 +1384,7 @@
   })();
 
   window.clausComments = { adopt: adopt };
+  document.addEventListener('claus-sync', function () { render(); });
   adopt();
 
   if (!window.claude || !window.claude.use) { local(); return; }

@@ -9,8 +9,8 @@
 import glob, html, json, os, re, time
 import claus_md
 
-HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-TEMPLATE = os.path.join(HERE, 'template', 'review.html')
+import claus_paths
+TEMPLATE = claus_paths.template('review.html')
 NEW = 'A new subsection: it has a placeholder number until the page is renumbered'
 
 def source(project, name):
@@ -127,8 +127,9 @@ def render(project, name, renumber=False, version=None):
     else:
         nav += ['  <div class="t claude">Claude</div>', '  <a href="#claude-session"><span>·</span>Session</a>',
                 '  <a href="#claude-activity"><span>·</span>Activity</a>']
-        claude = open(os.path.join(HERE, 'template', 'claude-section.html'), encoding='utf-8').read().replace('@NAME@', json.dumps(name))
+        claude = open(claus_paths.template('claude-section.html'), encoding='utf-8').read().replace('@NAME@', json.dumps(name))
         vs = versions(top)
+        if vs: scripts = '<script>window.CLAUS_REFRESHED = %s;</script>\n' % json.dumps(stamp(vs[0])[:16]) + scripts
         if vs: claude += '<div class="versions">Earlier versions: %s</div>\n' % ', '.join(
             '<a href="?version=%s" title="The page as it was before it was regenerated, with its conversations, read only">%s</a>' % (v, stamp(v)[:16]) for v in vs)
     return ('<title>%s</title>\n%s\n\n<div class="wrap">\n<nav>\n%s\n</nav>\n\n<main>\n%s%s</main>\n</div>\n%s'
@@ -203,10 +204,34 @@ def short(l): return l if len(l) <= 110 else l[:107].rstrip() + '…'
 # flat list, newest first, which `claus comments` looks a commented block up in
 def session(project, name):
     d = source(project, name); meta = json.load(open(os.path.join(d, 'page.json')))
-    f = transcript(project, meta, os.path.basename(os.path.dirname(os.path.dirname(d))))
+    task = os.path.dirname(os.path.dirname(d))
+    f = transcript(project, meta, os.path.basename(task))
     if not f: return {'entries': [], 'pieces': [], 'activity': []}
-    key = (f, os.path.getmtime(f), os.path.getsize(f))
-    if _cache.get(name, (None,))[0] == key: return _cache[name][1]
+    fs = [x for x in earlier(task, os.path.dirname(f)) if x != f] + [f]
+    said, acts, entries = [], [], []
+    for x in fs:
+        e, s, a = parse(x)
+        entries += e; said += s; acts += a
+    return {'entries': entries[::-1], 'pieces': said[::-1], 'activity': acts[::-1][:40], 'transcript': os.path.basename(f)[:8],
+            'at': when(time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(os.path.getmtime(f))))}
+
+# The transcripts of the sessions the task had before this one, oldest first:
+# those named under "Earlier sessions" in the README of the task (written by
+# `claus refresh --done`), so the list of a page does not start empty after a
+# replacement
+def earlier(task, d):
+    try: text = open(os.path.join(task, 'README.md')).read()
+    except Exception: return []
+    out = []
+    for i in re.findall(r'^- .*?\bsession ([0-9a-f]{8}-[0-9a-f-]{27})', text, re.M):
+        x = os.path.join(d, i + '.jsonl')
+        if os.path.exists(x) and x not in out: out.append(x)
+    return out
+
+# The entries, pieces and tool calls of one transcript, oldest first
+def parse(f):
+    key = (os.path.getmtime(f), os.path.getsize(f))
+    if _cache.get(f, (None,))[0] == key: return _cache[f][1]
     said, acts, seen, entries = [], [], set(), []
     for line in open(f, encoding='utf-8', errors='replace'):
         try: e = json.loads(line)
@@ -233,7 +258,6 @@ def session(project, name):
                 i = c.get('input') or {}
                 what = i.get('description') or i.get('file_path') or i.get('summary') or i.get('skill') or ''
                 acts.append({'when': when(t), 'tool': c.get('name'), 'what': str(what)[:140]})
-    out = {'entries': entries[::-1], 'pieces': said[::-1], 'activity': acts[::-1][:40], 'transcript': os.path.basename(f)[:8],
-           'at': when(time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(key[1])))}
-    _cache[name] = (key, out)
+    out = (entries, said, acts)
+    _cache[f] = (key, out)
     return out

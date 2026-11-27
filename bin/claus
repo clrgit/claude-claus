@@ -37,23 +37,28 @@
 #   claus task NAME             make tasks/NAME/ with README.md and conversation.md
 #   claus page NAME [--task T] [--title TEXT]
 #                               make the page tasks/T/pages/NAME/
-#   claus comments [--all] [--verbose]
-#                               the comments that wait for an answer, on every page (-p PAGE: on
-#                               one). In manual mode of a page only what the user has released.
+#   claus comments [--all] [--every] [--verbose]
+#                               the comments that wait for an answer, on the pages of the task of
+#                               the session ($CLAUS_TASK, set by claus start; without it, and with
+#                               --all, on every page of the project; -p PAGE: on one). --every:
+#                               the answered ones too. In manual mode of a page only what the user
+#                               has released.
 #                               A message to the session (from the box in Session) is "ID
 #                               message:". --verbose: the whole text commented on, and the
 #                               paragraph of an answer or of the session's output it is on
-#   claus wait [--quiet N] [--verbose]
-#                               wait until comments wait (-p PAGE: on one), print them as claus
+#   claus wait [--quiet N] [--verbose] [--all]
+#                               wait until comments wait (on the pages claus comments covers, --all:
+#                               on every page, -p PAGE: on one), print them as claus
 #                               comments does and exit; for a background command of the
 #                               session. Polls every 5 seconds; a page in manual mode: as soon
 #                               as released comments wait; in live mode: when they have been
 #                               unchanged for N seconds (default 60). A server that does not
 #                               answer is waited for
-#   claus channel [--quiet N] [--again N] [--project DIR]
+#   claus channel [--quiet N] [--again N] [--project DIR] [--all]
 #                               the channel claus of a session started by claus start: an MCP
 #                               server on stdio that claude runs. When comments wait (as for
-#                               claus wait, -p PAGE: on one) it sends the session a notice,
+#                               claus wait: on the pages of the task, --all: on every page, -p
+#                               PAGE: on one) it sends the session a notice,
 #                               another at once when other comments wait, and while they stay
 #                               unhandled a repeat ("still wait") every N seconds after the
 #                               last notice (--again, default 120; 0: none). Ends with its stdin
@@ -75,15 +80,20 @@
 #                               page. --begin, before rewriting: copies the files of the page to
 #                               its .history/YYYYMMDD-HHMMSS/. --done, after: moves its comments to
 #                               the collection comments-TIME (TIME of the newest copy), empties
-#                               marks and closes the request; the open page reloads. Without an
+#                               marks and closes the request; the open page reloads. --done refuses
+#                               (exit 1, nothing done) without a --begin since the last refresh and
+#                               while a comment of the page waits for an answer, held back ones too;
+#                               a --done after the request is closed does nothing. Without an
 #                               option: the state of the request and the copies
 #   claus usage [TRANSCRIPT-DIR]
 #                               tokens and calls of the sessions of a project
 #   claus url                   the address of the server of the project
 import json, os, ssl, sys, urllib.request, urllib.parse, datetime, glob, collections, socket, subprocess, time, uuid
 
-HERE = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+# The one setting of where claus is installed; every other path is in lib/claus_paths.py
+HERE = os.environ['CLAUS_HOME'] = os.path.abspath(os.environ.get('CLAUS_HOME') or os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 sys.path.insert(0, os.path.join(HERE, 'lib'))
+import claus_paths
 
 def root():
     # the project: the nearest directory upwards that has .claus/, else the current one
@@ -193,7 +203,7 @@ def refresh_open(name):
     r = docs(name, 'sync').get('refresh') or {}
     return r['requested'] if r.get('requested') and not str(r.get('done') or '') >= str(r['requested']) else None
 
-def watch(page, quiet, verbose=False):
+def watch(page, quiet, verbose=False, every=False):
     # Yield (text, seen, ready) at every poll at which comments wait: on a page in manual
     # mode as soon as released ones do, on a page in live mode when they have not
     # changed for quiet seconds; ready: those pages. A server that does not answer is waited for
@@ -201,7 +211,7 @@ def watch(page, quiet, verbose=False):
     while True:
         hold()
         try:
-            names = [page] if page else pages(root())
+            names = [page] if page else task_pages(root(), every)
             text, seen = listing(names, heads=not page, verbose=verbose)
             ready = []
             for name in names:
@@ -240,6 +250,14 @@ def sessions_save(project, sessions):
 def transcript_of(project, sid):
     return os.path.expanduser('~/.claude/projects/%s/%s.jsonl' % (project.replace('/', '-'), sid))
 
+KILL_AFTER = 5                                  # seconds a claude has to end after a SIGTERM before it is killed
+
+def end(p, n=15):
+    # send claude the signal n (SIGTERM), and kill it when it has not ended KILL_AFTER s later
+    if p.poll() is None: p.send_signal(n)
+    try: p.wait(KILL_AFTER)
+    except subprocess.TimeoutExpired: p.kill()
+
 def keeper(project, task, store, sid, p, stop, replaced):
     # a thread of an interactive claus start while its claude runs: holds the task every HOLD_EVERY s
     # (a server that does not answer is tried again next round), and ends claude when its session is
@@ -256,9 +274,7 @@ def keeper(project, task, store, sid, p, stop, replaced):
                 if cur != size: size = cur; since = time.time()
                 elif time.time() - since >= REPLACE_QUIET:
                     replaced[0] = rec.get('page') or '?'
-                    p.terminate()
-                    try: p.wait(5)
-                    except subprocess.TimeoutExpired: p.kill()
+                    end(p)
                     return
             else: size = None
         except Exception: pass
@@ -270,8 +286,8 @@ def terminal(project, task, store, build):
     try: import termios; saved = termios.tcgetattr(0) if os.isatty(0) else None
     except Exception: saved = None
     child = [None]; replaced = [None]
-    def forward(n, _):
-        if child[0] and child[0].poll() is None: child[0].send_signal(n)
+    def forward(n, _):                              # SIGTERM, SIGHUP: passed on, and claude is killed when it ignores them
+        if child[0] and child[0].poll() is None: threading.Thread(target=end, args=(child[0], n), daemon=True).start()
     signal.signal(signal.SIGINT, lambda n, f: None)            # a Ctrl+C of the terminal is claude's
     for n in (signal.SIGTERM, signal.SIGHUP): signal.signal(n, forward)
     while True:
@@ -280,17 +296,17 @@ def terminal(project, task, store, build):
         stop = threading.Event()
         threading.Thread(target=keeper, args=(project, task, store, sid, p, stop, replaced), daemon=True).start()
         code = p.wait(); stop.set()
-        if not replaced[0]: return code
+        if not replaced[0]: return 128 - code if code < 0 else code      # ended by a signal: 128 + its number, as a shell says
         if saved is not None:
             try: termios.tcsetattr(0, termios.TCSADRAIN, saved)
             except Exception: pass
         sys.stdout.write(RESET + 'claus: session replaced after the refresh of %s\n' % replaced[0]); sys.stdout.flush()
         replaced[0] = None
 
-def wait(page, quiet, verbose=False):
+def wait(page, quiet, verbose=False, every=False):
     # Block until comments wait, print them as claus comments does. The session handles them
     # next and polls no more meanwhile, so the task is held for WAIT_HOLD
-    text = next(watch(page, quiet, verbose))[0]
+    text = next(watch(page, quiet, verbose, every))[0]
     hold(WAIT_HOLD); sys.stdout.write(text)
 
 # The channel: claude talks MCP (JSON-RPC, a line each) to it on stdin and stdout.
@@ -298,7 +314,7 @@ def wait(page, quiet, verbose=False):
 # answers with an older revision; the probe server/discover gets an error
 CHANNEL_PROTOCOL = '2025-06-18'
 
-def channel(page, quiet, again=120):
+def channel(page, quiet, again=120, every=False):
     import threading
     out = threading.Lock(); logf = os.path.join(root(), '.claus', 'channel.log')
     last = [0.0]                                    # the time of the last notice
@@ -313,7 +329,7 @@ def channel(page, quiet, again=120):
             try: tell(told)
             except Exception as e: log('error: %r' % e); time.sleep(5)
     def tell(told):
-        for _, seen, ready in watch(page, quiet):
+        for _, seen, ready in watch(page, quiet, every=every):
             seen = {k for k in seen if k[0] in ready}
             # a notice for comments not told of yet; while told ones stay unhandled, a repeat
             # every again seconds after the last notice (a notice met mid-turn may be lost)
@@ -353,18 +369,35 @@ def channel(page, quiet, again=120):
                  {'jsonrpc': '2.0', 'id': mid, 'error': {'code': -32601, 'message': 'no method %s' % method}})
     log('stdin closed, exit')
 
+def contexts(f):
+    # the size of the context of each call of a transcript (input + cache read + cache creation tokens), in order,
+    # and the tokens written
+    seen = {}; out = 0
+    for line in open(f):
+        try: e = json.loads(line)
+        except Exception: continue
+        m = e.get('message') or {}; u = m.get('usage') or {}
+        if e.get('type') != 'assistant' or not m.get('id') or m['id'] in seen or not str(m.get('model', '')).startswith('claude'): continue
+        seen[m['id']] = sum(u.get(k, 0) or 0 for k in ('input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens'))
+        out += u.get('output_tokens', 0) or 0
+    return list(seen.values()), out
+
+def replaced_log(project, task, sid, why):
+    # a line of .claus/sessions.log when a session of a task is replaced: the size of its context at its last
+    # call and the hours since its transcript last changed, so the limits (context-limit, idle-hours) can be judged
+    tr = transcript_of(project, sid)
+    try: c = contexts(tr)[0]; ctx = str(c[-1]) if c else '-'; idle = '%.1f' % ((time.time() - os.path.getmtime(tr)) / 3600)
+    except OSError: ctx = idle = '-'
+    try:
+        with open(os.path.join(project, '.claus', 'sessions.log'), 'a', encoding='utf-8') as f:
+            f.write('%s task %s session %s why %s context %s idle-hours %s\n' % (
+                datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'), task, sid, why, ctx, idle))
+    except OSError: pass
+
 def usage(d):
     # tokens sent and written per session, by the size of the context of the call
     for f in sorted(glob.glob(os.path.join(d, '*.jsonl')), key=os.path.getsize, reverse=True):
-        seen = {}; out = 0
-        for line in open(f):
-            try: e = json.loads(line)
-            except Exception: continue
-            m = e.get('message') or {}; u = m.get('usage') or {}
-            if e.get('type') != 'assistant' or not m.get('id') or m['id'] in seen or not str(m.get('model', '')).startswith('claude'): continue
-            seen[m['id']] = sum(u.get(k, 0) or 0 for k in ('input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens'))
-            out += u.get('output_tokens', 0) or 0
-        c = list(seen.values())
+        c, out = contexts(f)
         if not c: continue
         b = collections.Counter(); 
         for x in c: b['<200K' if x < 2e5 else '200-500K' if x < 5e5 else '>500K'] += x
@@ -377,10 +410,22 @@ def usage(d):
     except OSError: lines = None
     if lines: print('limits, the last %d lines of %s:\n%s' % (len(lines), log, '\n'.join('  ' + l for l in lines)))
     else: print('limits: %s %s' % (log, 'is empty' if lines is not None else 'does not exist: the server writes it at a write to the store'))
+    # the sessions replaced, with their context at the end (replaced_log)
+    log = os.path.join(root(), '.claus', 'sessions.log')
+    try: lines = [l for l in open(log, encoding='utf-8').read().splitlines() if l.strip()][-5:]
+    except OSError: lines = []
+    if lines: print('replaced sessions, the last %d lines of %s:\n%s' % (len(lines), log, '\n'.join('  ' + l for l in lines)))
 
 def pages(project):
     import claus_pages
     return claus_pages.names(project)
+
+def task_pages(project, every=False):
+    # the pages claus comments, wait and the channel cover: those of the session's task ($CLAUS_TASK, set by
+    # claus start), all pages of the project without a task or with --all (every)
+    t = os.environ.get('CLAUS_TASK')
+    if every or not t: return pages(project)
+    return sorted(os.path.basename(os.path.dirname(f)) for f in glob.glob(os.path.join(project, 'tasks', t, 'pages', '*', 'page.json')))
 
 def task_dir(project, task):
     d = os.path.join(project, 'tasks', task); new = not os.path.isdir(d)
@@ -462,13 +507,15 @@ def start(a):
         # replacement after a refresh of a page (the new record clears the mark)
         sessions = sessions_load(project); rec = sessions.get(task) or {}
         sid = rec.get('id'); tr = transcript_of(project, sid) if sid else ''
-        fresh = ('--new' in a and first[0]) or bool(rec.get('replace')) or not sid or not os.path.exists(tr) or \
-                time.time() - os.path.getmtime(tr) > s['idle-hours'] * 3600
+        why = 'refresh' if rec.get('replace') else 'new' if '--new' in a and first[0] else None if not sid else \
+              'missing' if not os.path.exists(tr) else 'idle' if time.time() - os.path.getmtime(tr) > s['idle-hours'] * 3600 else None
+        fresh = bool(why) or not sid
         first[0] = False
         if fresh:
+            if sid and not dry: replaced_log(project, task, sid, why)
             sid = str(uuid.uuid4()); sessions[task] = {'id': sid}
             if not dry: sessions_save(project, sessions)
-        rules = open(os.path.join(HERE, 'plugin', 'skills', 'claus', 'SKILL.md')).read().split('---', 2)[2].strip()
+        rules = open(claus_paths.SKILL).read().split('---', 2)[2].strip()
         prompt = ('%s\n\n## This session\n\nProject %s, task %s. The server is %s (pages at %s/NAME/, the list at %s/). '
                   'Run `claus` as a plain command. %s') % (rules, project, task, url, url, url,
                   'This is a new session: read the task files first.' if fresh else 'This session is resumed.')
@@ -482,7 +529,7 @@ def start(a):
                        'refused in this turn is not retried or worked around: name it in your answer to the comment, in a '
                        'paragraph of its own that is in --asks, so the user can allow it or run it. A refusal in an earlier turn does not count: the user may have allowed '
                        'the command since. End the turn when the comments are handled.')
-        w = open(os.path.join(HERE, 'template', 'worker.md')).read().split('\n\n', 1)
+        w = open(claus_paths.template('worker.md')).read().split('\n\n', 1)
         agents = {'worker': {'description': w[0].strip(), 'prompt': w[1].strip(), 'model': worker}}
         cmd = ['claude', '--plugin-dir', os.path.join(here, 'plugin'), '--model', model, '--agents', json.dumps(agents),
                '--autocompact', str(s['context-limit']), '--name', '%s-%s' % (os.path.basename(project), task), '--append-system-prompt', prompt]
@@ -491,7 +538,7 @@ def start(a):
         if s['channel']:
             # claude runs the channel as an MCP server; absolute paths, it may start it elsewhere
             mcp = os.path.join(project, '.claus', 'channel.json')
-            conf = {'mcpServers': {'claus': {'command': os.path.join(HERE, 'bin', 'claus'),
+            conf = {'mcpServers': {'claus': {'command': claus_paths.COMMAND,
                                              'args': ['channel', '--project', project],
                                              'env': {'CLAUS_STORE': url + '/_api', 'CLAUS_TASK': task}}}}
             if not dry: json.dump(conf, open(mcp, 'w'), indent=1)
@@ -529,9 +576,23 @@ def refresh(name, a):
         for f in fs: shutil.copy2(os.path.join(d, f), dst)
         return print('copied %d files of %s (%s) to %s' % (len(fs), name, ', '.join(fs), os.path.relpath(dst, root())))
     if '--done' in a:
+        # nothing is done, and nothing archived, when the refresh was done already, when no --begin came before,
+        # or while a comment of the user waits without an answer (a held-back one of manual mode too)
+        if r.get('done') and not refresh_open(name):
+            return print('refresh of %s was done at %s and no request is open since: nothing done' % (name, r['done']))
         old = sorted(x for x in os.listdir(hist) if os.path.isdir(os.path.join(hist, x))) if os.path.isdir(hist) else []
-        t = old[-1] if old else datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
-        if not old: print('no copy in %s: run claus refresh %s --begin before rewriting' % (os.path.relpath(hist, root()), name))
+        t = old[-1] if old else None
+        if t and r.get('done'):                     # a copy of before the last refresh is not the --begin of this one
+            stamp = datetime.datetime.strptime(t, '%Y%m%d-%H%M%S').astimezone()
+            last = datetime.datetime.fromisoformat(str(r['done']).replace('Z', '+00:00')).replace(microsecond=0)
+            if stamp < last: t = None
+        if not t: sys.exit('claus: no copy of %s in %s since its last refresh: run claus refresh %s --begin before rewriting; '
+                           'nothing done' % (name, os.path.relpath(hist, root()), name))
+        held = []; left = [i for i, _ in waiting(name, held=held)]
+        if left or held:
+            sys.exit('claus: comments of %s wait without an answer: %s%s; answer them, then run claus refresh %s --done again; '
+                     'nothing done' % (name, ', '.join(left) or 'none released', ' (held back in manual mode until the user syncs: %s)' % ', '.join(held)
+                                       if held else '', name))
         cs = docs(name)
         for i, c in cs.items():
             call('PUT', name, 'comments-%s/%s' % (t, urllib.parse.quote(i, safe='')), c)
@@ -598,16 +659,17 @@ def main(a):
         open(os.path.join(d, '99-changes.md'), 'w').write('## All changes {#changes}\n\nEvery correction to what this page says, newest first\n\n| Version | Date | What changed |\n|---|---|---|\n| 1 | %s | The first version |\n' % today)
         return print('%s\nhttp://localhost:%d/%s/' % (d, port(root(), choose=True), name))
     if cmd == 'comments':
-        return sys.stdout.write(listing([page] if page else pages(root()), '--all' in a, heads=not page, verbose='--verbose' in a)[0])
+        return sys.stdout.write(listing([page] if page else task_pages(root(), '--all' in a), '--every' in a, heads=not page,
+                                        verbose='--verbose' in a)[0])
     if cmd == 'channel':
         global STORE
         if a[:1] == ['-p'] or '-p' in a: page = a[a.index('-p') + 1]
         if '--project' in a: os.chdir(a[a.index('--project') + 1])
         if not os.environ.get('CLAUS_STORE'): STORE = 'http://localhost:%d/_api' % port(root())
         return channel(page, float(a[a.index('--quiet') + 1]) if '--quiet' in a else 60,
-                       float(a[a.index('--again') + 1]) if '--again' in a else 120)
+                       float(a[a.index('--again') + 1]) if '--again' in a else 120, '--all' in a)
     if cmd == 'wait':
-        try: return wait(page, float(a[a.index('--quiet') + 1]) if '--quiet' in a else 60, '--verbose' in a)
+        try: return wait(page, float(a[a.index('--quiet') + 1]) if '--quiet' in a else 60, '--verbose' in a, '--all' in a)
         except KeyboardInterrupt: sys.exit(130)
     if cmd == 'refresh': return refresh(a[0] if a and not a[0].startswith('--') else page, a)
     if cmd in ('answer', 'move', 'waited') and not page and a: page = find(a[0])
