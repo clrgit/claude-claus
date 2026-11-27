@@ -95,8 +95,9 @@ and the worker do what does not need you
   comments have been released (in live mode: when they have been still for
   a minute) and prints them
 - You are told when to read them ("read my comments", or a message from the
-  server). `claus comments` prints those that wait, for all pages of the
-  project: id, the text commented on, the comment. It leaves out what the
+  server). `claus comments` prints those that wait, for the pages of your
+  task (`claus comments --all`: every page of the project): id, the text
+  commented on, the comment. It leaves out what the
   user has not released (the page's Sync and Send); never go around that
 - For each: act (change a section file, the program, a task file) or answer,
   usually both. `claus answer ID` takes the answer on stdin: plain text,
@@ -128,6 +129,12 @@ and the worker do what does not need you
   replaced: a new session starts from the task files, and yours is named
   under "Earlier sessions" in the task's README with its transcript. So
   everything the next session needs is in the task files before `--done`
+- `--done` refuses while a comment of the page waits without an answer
+  (also one held back in manual mode) or without a `--begin` since the
+  last refresh; answer, then run it again
+- When the conversations of a page are settled and a new piece of work
+  starts on it, propose a refresh to the user, as a question. Never
+  refresh by yourself: a refresh replaces the session
 
 ## Limits
 

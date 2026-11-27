@@ -139,7 +139,7 @@ def render(project, name, renumber=False, version=None):
 # from its transcript: no call of the session is spent on it
 _cache = {}
 def transcript(project, meta, task=None):
-    d = os.path.expanduser(meta.get('transcripts') or '~/.claude/projects/' + project.replace('/', '-'))
+    d = os.path.expanduser(meta.get('transcripts') or '~/.claude/projects/' + re.sub(r'[^A-Za-z0-9]', '-', project))
     f = os.path.join(project, '.claus', 'sessions.json')
     if task and os.path.exists(f):
         v = json.load(open(f)).get(task)               # task -> {id, ...}, or the older task -> id
@@ -147,6 +147,24 @@ def transcript(project, meta, task=None):
         if os.path.exists(t): return t
     fs = glob.glob(os.path.join(d, '*.jsonl'))
     return max(fs, key=os.path.getmtime) if fs else None
+
+def transcript_file(project, sid):
+    # the transcript of the session sid of the project: Claude Code names the directory after the path with every
+    # character that is not a letter or a digit as '-'
+    return os.path.expanduser('~/.claude/projects/%s/%s.jsonl' % (re.sub(r'[^A-Za-z0-9]', '-', project), sid))
+
+def contexts(f):
+    # the size of the context of each call of a transcript (input + cache read + cache creation tokens), in order,
+    # and the tokens written; used by claus usage, the log of replaced sessions and the index page of the server
+    seen = {}; out = 0
+    for line in open(f):
+        try: e = json.loads(line)
+        except Exception: continue
+        m = e.get('message') or {}; u = m.get('usage') or {}
+        if e.get('type') != 'assistant' or not m.get('id') or m['id'] in seen or not str(m.get('model', '')).startswith('claude'): continue
+        seen[m['id']] = sum(u.get(k, 0) or 0 for k in ('input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens'))
+        out += u.get('output_tokens', 0) or 0
+    return list(seen.values()), out
 
 def when(t):
     try:

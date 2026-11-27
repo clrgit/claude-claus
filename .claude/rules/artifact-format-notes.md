@@ -280,3 +280,10 @@ minute. None of these scripts is in the repository
   2026-11-27, after a replacement: the page "doesn't seems to include
   your comments and changes"; that this is what was meant is the
   session's reading). In `lib/claus_pages.py`: `earlier`, `parse`
+- A "Recommended" under a question of the page has no circles of its
+  own: the circles of the question are the one place to answer, and the
+  recommendation is greyed with the question when it is answered (the
+  user, 2026-11-27: "There is currently two questions instead of one for
+  each issue ... There should be only one"). A yes or no given to such a
+  recommendation earlier is still shown. In `template/review.html`:
+  `under` in `showMarks`

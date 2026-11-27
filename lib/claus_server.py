@@ -77,6 +77,7 @@ TURN_EVERY = 5                                   # seconds between two checks
 TURN_TIMEOUT = 30 * 60
 turn_running = threading.Lock()                  # one turn at a time for the whole server
 held = {}                                        # task -> the time until which a claus wait or channel holds it
+turning = [None]                                 # the task of the turn the server runs, or None
 
 def turns_on(project, task):
     # the setting server-turns: the task's value in claus.json > the project's > true
@@ -88,8 +89,9 @@ def turns_on(project, task):
 
 REFRESH = '(refresh)'                            # key of an open refresh request among the waiting ones: '(refresh) REQUESTED'
 
-def turn_waiting(store, name):
+def turn_waiting(store, name, held=None):
     # the released unhandled comments of a page, as waiting() of bin/claus: {id: (text, updatedAt, choice)}, manual;
+    # the ids of the unhandled ones held back in manual mode are added to the list held when one is given;
     # an open refresh request (sync/refresh, as refresh_open of bin/claus) is the id '(refresh) REQUESTED'
     items = {d['id']: d['data'] for d in store.list(name, 'comments')['docs'] if not d.get('deleted')}
     st = (store.get(name, 'sync', 'state') or {}).get('data') or {}
@@ -99,7 +101,9 @@ def turn_waiting(store, name):
     out = {}
     for i, c in items.items():
         if c.get('by') == 'claude' or not c.get('text') or c.get('handled') or i in answered: continue
-        if released is not None and str(c.get('updatedAt') or c.get('createdAt') or '') > released: continue
+        if released is not None and str(c.get('updatedAt') or c.get('createdAt') or '') > released:
+            if held is not None: held.append(i)
+            continue
         out[i] = (c.get('text'), c.get('updatedAt'), c.get('choice'))
     r = (store.get(name, 'sync', 'refresh') or {}).get('data') or {}
     if r.get('requested') and not str(r.get('done') or '') >= str(r['requested']):
@@ -119,8 +123,7 @@ TOKENS = (('in', 'input_tokens', 'inputTokens'), ('cache-read', 'cache_read_inpu
 def turn_requests(project, sid, started):
     # the model requests of this turn: distinct assistant message ids in the transcript of the session (and of its
     # agents) from the start of the turn on; None when there is no transcript
-    d = os.path.expanduser('~/.claude/projects/' + re.sub(r'[^A-Za-z0-9]', '-', project))
-    main = os.path.join(d, sid + '.jsonl')
+    main = claus_pages.transcript_file(project, sid); d = os.path.dirname(main)
     if not os.path.isfile(main): return None, None
     def count(f):
         seen = set()
@@ -135,6 +138,17 @@ def turn_requests(project, sid, started):
         return len(seen)
     agents = [f for f in glob.glob(os.path.join(d, sid, 'subagents', '*.jsonl')) if os.path.getmtime(f) >= time.time() - TURN_TIMEOUT - 60]
     return count(main), sum(count(f) for f in agents)
+
+def turn_first(project, sid, started):
+    # whether the session began with this turn: no entry of its transcript is older than the start of the turn
+    try:
+        for line in open(claus_pages.transcript_file(project, sid), encoding='utf-8', errors='replace'):
+            try: e = json.loads(line)
+            except ValueError: continue
+            t = str(e.get('timestamp', ''))[:19] if isinstance(e, dict) else ''
+            if t: return t >= started[:19]
+    except OSError: pass
+    return False
 
 def turn_figures(project, r, started):
     # the fields of a turns.log line that count the turn alone. usage and num_turns of the json result are those of
@@ -164,6 +178,9 @@ def turn_figures(project, r, started):
                 m = re.search(r' session %s .* session-cost \$([0-9.]+)' % re.escape(sid), line)
                 if m: cost = total - float(m.group(1)); break
         except OSError: pass
+        # no line before it: the cost of the session is the cost of the turn when the session began with it (its
+        # transcript holds nothing from before the turn; with workers modelUsage exceeds usage in a first turn too)
+        if cost is None and turn_first(project, sid, started): cost = total
     return out + ['cost %s' % ('$%.4f' % cost if cost is not None else '?'), 'session-cost $%.4f' % total]
 
 def turn_run(project, store, port, task, ids):
@@ -202,7 +219,7 @@ def turn_run(project, store, port, task, ids):
         try:
             with open(os.path.join(project, '.claus', 'turns.log'), 'a', encoding='utf-8') as f:
                 f.write('%s task %s %s\n' % (started, task, ' '.join(' '.join(fields).split())))
-        finally: turn_running.release()
+        finally: turning[0] = None; turn_running.release()
 
 def tried_load(project):
     # the ids a turn was run for, kept in .claus/turns-tried.json so that a restart of the server does not try them again
@@ -231,7 +248,7 @@ def turn_loop(project, store, port):
                     if mine and (manual or time.time() - since[name] >= TURN_QUIET): ready |= {(name, i) for i in mine}
                 if not ready - tried or held.get(task, 0) > time.time() or not turns_on(project, task): continue
                 if not turn_running.acquire(blocking=False): break
-                tried |= ready; tried_save(project, tried)
+                tried |= ready; tried_save(project, tried); turning[0] = task
                 threading.Thread(target=turn_run, args=(project, store, port, task, ready), daemon=True).start()
                 break
         except Exception as e:
@@ -264,6 +281,116 @@ class Store:
                             (name, coll, i, json.dumps(old['data'] if delete else data), v, 1 if delete else 0, now()))
             self.db.commit()
             return {'id': i, 'data': data, 'version': v, 'deleted': delete, 'updatedAt': now()}
+
+# The index page, GET /: a row per task (tasks/T/ with a README.md) with the state of its session and its pages,
+# made at every request from the task files, .claus/sessions.json, the transcripts and the store. The open page
+# fetches / every INDEX_EVERY seconds and replaces the part #live with that of the answer
+INDEX_EVERY = 15
+STATES = {
+    'terminal': ('ok', 'A claus start in a terminal holds the task, or a claus wait or channel of it: the server runs no turn of it'),
+    'turn': ('part', 'The server is running a turn of the session without a terminal (claus start TASK --turn)'),
+    'idle': ('idle', 'The task has a session in .claus/sessions.json that nobody holds: the server runs a turn of it when comments wait'),
+    'none': ('miss', 'The task has no session in .claus/sessions.json: claus start TASK makes one'),
+}
+INDEX_STYLE = '''<style>
+  .index-wrap { max-width: 1180px; margin: 0 auto; padding: 24px 16px 80px }
+  .chip.idle { color: var(--muted); background: var(--code-bg) }
+  td .sub { display: block; font-size: 13px; color: var(--muted); max-width: 52ch }
+  td .sid { font: 12.5px var(--mono); color: var(--muted); margin-left: 6px }
+  td .pg { display: block; margin: 1px 0 }
+  td .pg .chip { margin-left: 6px }
+  .foot { font-size: 12px; color: var(--muted) }
+  .foot a { color: inherit }
+</style>'''
+INDEX_SCRIPT = '''<script>
+setInterval(function () {
+  fetch('/', {cache: 'no-store'}).then(function (r) { return r.ok ? r.text() : null; }).then(function (t) {
+    if (!t) return;
+    var n = new DOMParser().parseFromString(t, 'text/html').getElementById('live'), o = document.getElementById('live');
+    if (n && o && n.innerHTML !== o.innerHTML) o.innerHTML = n.innerHTML;
+  }).catch(function () {});
+}, %d);
+</script>''' % (INDEX_EVERY * 1000)
+_ctx = {}                                        # transcript -> ((mtime, size), context of its last call)
+
+def chip(kind, text, title): return '<span class="chip %s" title="%s">%s</span>' % (kind, html.escape(title), html.escape(text))
+
+def ago(s):
+    s = max(0, s)
+    return '<1 min' if s < 60 else '%d min' % (s // 60) if s < 3600 else '%d h' % (s // 3600) if s < 48 * 3600 else '%d d' % (s // 86400)
+
+def first_sentence(readme):
+    # the first sentence of the first paragraph of a README that is not a heading, without its full stop
+    try: text = open(readme, encoding='utf-8').read()
+    except OSError: return ''
+    para = next((p for p in re.split(r'\n\s*\n', text) if p.strip() and not p.lstrip().startswith('#')), '')
+    para = ' '.join(para.split())
+    m = re.search(r'[.!?](?=\s|$)', para)
+    return (para[:m.start()] if m else para).rstrip('.')
+
+def context(project, sid):
+    # (context of the last call in thousands of tokens, seconds since the transcript last changed), or None
+    f = claus_pages.transcript_file(project, sid)
+    try: key = (os.path.getmtime(f), os.path.getsize(f))
+    except OSError: return None
+    if _ctx.get(f, (None,))[0] != key:
+        try: c = claus_pages.contexts(f)[0]
+        except OSError: return None
+        _ctx[f] = (key, c[-1] if c else None)
+    return _ctx[f][1], time.time() - key[0]
+
+def index(project, store):
+    sessions = {}
+    try:
+        for k, v in json.load(open(os.path.join(project, '.claus', 'sessions.json'))).items():
+            sessions[k] = v if isinstance(v, dict) else {'id': v}
+    except (OSError, ValueError, AttributeError): pass
+    rows = []
+    for readme in sorted(glob.glob(os.path.join(project, 'tasks', '*', 'README.md'))):
+        d = os.path.dirname(readme); task = os.path.basename(d)
+        rec = sessions.get(task) or {}; sid = rec.get('id') if isinstance(rec.get('id'), str) else None
+        state = 'turn' if turning[0] == task else 'terminal' if held.get(task, 0) > time.time() else 'idle' if sid else 'none'
+        sess = chip(STATES[state][0], state, STATES[state][1])
+        if sid: sess += '<span class="sid" title="The session id, %s">%s</span>' % (html.escape(sid), html.escape(sid[:8]))
+        if sid and rec.get('replace'):
+            sess += ' ' + chip('part', 'to be replaced', 'A refresh of the page %s at %s marked the session: a new one starts from the '
+                               'task files at the next turn, or at claus start when it has been still for 20 s' % (rec.get('page') or '?', rec['replace']))
+        cx = context(project, sid) if sid else None
+        ctx = '' if not cx else '%s<span class="sub">%s ago</span>' % ('%dK' % round(cx[0] / 1000) if cx[0] is not None else '-', html.escape(ago(cx[1])))
+        pgs = []
+        for pj in sorted(glob.glob(os.path.join(d, 'pages', '*', 'page.json'))):
+            name = os.path.basename(os.path.dirname(pj))
+            try: title = json.load(open(pj, encoding='utf-8')).get('title') or name
+            except (OSError, ValueError, AttributeError): title = name
+            p = '<a href="/%s/" title="%s">%s</a>' % (name, html.escape(name), html.escape(title))
+            try:
+                back = []; mine, manual = turn_waiting(store, name, back)
+                n = len([i for i in mine if not i.startswith(REFRESH + ' ')])
+                if n: p += chip('part', '%d waiting' % n, 'Comments of the user that are handed to Claude and have no answer: what claus comments prints')
+                if back: p += chip('idle', '%d held back' % len(back), 'Comments made or changed since the last Sync or Send of the page in manual mode: '
+                                   'Claude is not handed them until the user syncs')
+                if any(i.startswith(REFRESH + ' ') for i in mine): p += chip('part', 'refresh asked', 'The user has asked for the page to be regenerated as a decision brief')
+                if manual: p += chip('idle', 'manual', 'The page is in manual mode: comments reach Claude and changes reach the page only at Sync or Send')
+            except Exception as e: p += ' <span class="sub">store: %s</span>' % html.escape(repr(e))
+            pgs.append('<span class="pg">%s</span>' % p)
+        rows.append('<tr><td>%s<span class="sub">%s</span></td><td>%s</td><td class="n">%s</td><td>%s</td></tr>' % (
+            html.escape(task), re.sub(r'`([^`]+)`', r'<code>\1</code>', html.escape(first_sentence(readme))), sess, ctx, ''.join(pgs)))
+    try: last = [l for l in open(os.path.join(project, '.claus', 'usage.log'), encoding='utf-8').read().splitlines() if l.strip()][-1:]
+    except OSError: last = []
+    foot = ('<p style="font-size:12px;color:#6b6a65"><a href="/_usage" style="color:inherit">%s</a></p>' % html.escape(last[0])
+            if last else '')
+    art = os.path.join(project, 'artifacts')
+    other = sorted(n for n in (os.listdir(art) if os.path.isdir(art) else []) if os.path.isfile(os.path.join(art, n, 'index.html')))
+    if other: foot = '<p>Pages outside the tasks: %s</p>' % ', '.join('<a href="/%s/">%s</a>' % (n, n) for n in other) + foot
+    foot += '<p class="foot"><a href="/_turns" title="The turns the server has run, the last 100 lines of .claus/turns.log">Turns</a> · ' \
+            '<a href="/_usage" title="The usage of the subscription, the last 100 lines of .claus/usage.log">Usage</a></p>'
+    ref = open(claus_pages.TEMPLATE, encoding='utf-8').read()
+    style = ref[ref.index('<style>'):ref.index('</style>') + 8]
+    return ('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+            '<title>%s tasks</title>\n%s\n%s\n</head><body>\n<div class="index-wrap"><main>\n<div class="eyebrow">%s</div>\n<h1>Tasks</h1>\n'
+            '<div id="live">\n<div class="tw"><table>\n<tr><th>Task</th><th>Session</th><th>Context</th><th>Pages</th></tr>\n%s\n</table></div>\n%s\n</div>\n'
+            '</main></div>\n%s\n</body></html>\n' % (html.escape(os.path.basename(project)), style, INDEX_STYLE, html.escape(os.path.basename(project)),
+                                                    '\n'.join(rows), foot, INDEX_SCRIPT))
 
 def wrap(name, page):
     if page[:200].lower().lstrip().startswith('<!doctype'): return page
@@ -329,16 +456,7 @@ def handler(project, store):
                 except OSError: lines = []
                 return self.send(200, ''.join(l + '\n' for l in lines), 'text/plain')
             if path == '/_shim/claude-shim.js': return self.send(200, open(SHIM, 'rb').read(), 'text/javascript')
-            if not parts or parts == ['artifacts.html']:
-                listed = set(claus_pages.names(project)) | set(n for n in (os.listdir(art) if os.path.isdir(art) else [])
-                                                               if os.path.isfile(os.path.join(art, n, 'index.html')))
-                rows = ''.join('<li><a href="/%s/">%s</a></li>' % (n, n) for n in sorted(listed))
-                try: last = [l for l in open(os.path.join(project, '.claus', 'usage.log'), encoding='utf-8').read().splitlines() if l.strip()][-1:]
-                except OSError: last = []
-                foot = ('<p style="font-size:12px;color:#6b6a65"><a href="/_usage" style="color:inherit">%s</a></p>' % html.escape(last[0])
-                        if last else '')
-                return self.send(200, '<!doctype html><meta charset="utf-8"><title>claus</title><body style="font:16px sans-serif;margin:2rem">'
-                                      '<h1>Pages of %s</h1><ul>%s</ul>%s' % (os.path.basename(project), rows, foot), 'text/html')
+            if not parts or parts == ['artifacts.html']: return self.send(200, index(project, store), 'text/html')
             if any(p.startswith('.') for p in parts) or not NAME.match(parts[0]): return self.err(404, 'not_found')
             if len(parts) == 1 and not path.endswith('/'): return self.send(301, b'', 'text/plain', [('Location', path + '/')])
             src = claus_pages.source(project, parts[0])

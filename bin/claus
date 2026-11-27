@@ -94,6 +94,7 @@ import json, os, ssl, sys, urllib.request, urllib.parse, datetime, glob, collect
 HERE = os.environ['CLAUS_HOME'] = os.path.abspath(os.environ.get('CLAUS_HOME') or os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 sys.path.insert(0, os.path.join(HERE, 'lib'))
 import claus_paths
+from claus_pages import contexts, transcript_file                 # the context size of each call of a transcript
 
 def root():
     # the project: the nearest directory upwards that has .claus/, else the current one
@@ -248,7 +249,7 @@ def sessions_save(project, sessions):
     json.dump(sessions, open(os.path.join(project, '.claus', 'sessions.json'), 'w'), indent=1)
 
 def transcript_of(project, sid):
-    return os.path.expanduser('~/.claude/projects/%s/%s.jsonl' % (project.replace('/', '-'), sid))
+    return transcript_file(project, sid)
 
 KILL_AFTER = 5                                  # seconds a claude has to end after a SIGTERM before it is killed
 
@@ -368,19 +369,6 @@ def channel(page, quiet, again=120, every=False):
             send({'jsonrpc': '2.0', 'id': mid, 'result': {}} if method == 'ping' else
                  {'jsonrpc': '2.0', 'id': mid, 'error': {'code': -32601, 'message': 'no method %s' % method}})
     log('stdin closed, exit')
-
-def contexts(f):
-    # the size of the context of each call of a transcript (input + cache read + cache creation tokens), in order,
-    # and the tokens written
-    seen = {}; out = 0
-    for line in open(f):
-        try: e = json.loads(line)
-        except Exception: continue
-        m = e.get('message') or {}; u = m.get('usage') or {}
-        if e.get('type') != 'assistant' or not m.get('id') or m['id'] in seen or not str(m.get('model', '')).startswith('claude'): continue
-        seen[m['id']] = sum(u.get(k, 0) or 0 for k in ('input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens'))
-        out += u.get('output_tokens', 0) or 0
-    return list(seen.values()), out
 
 def replaced_log(project, task, sid, why):
     # a line of .claus/sessions.log when a session of a task is replaced: the size of its context at its last

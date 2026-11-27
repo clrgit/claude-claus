@@ -673,6 +673,11 @@
       c.yes.className = yes || res ? 'cm-wing yes on' : 'cm-wing yes';
       c.no.className = no ? 'cm-wing no on' : 'cm-wing no';
       c.no.style.display = res ? 'none' : '';
+      // A "Recommended" under a question has no circles of its own: the
+      // question above it is the one place to answer
+      var under = !!askAbove(c.e) && !pick && !old && !done;
+      c.yes.style.display = under ? 'none' : '';
+      if (under) c.no.style.display = 'none';
       c.yes.title = res ? 'Resolved: by the answer to the question above, or in the conversation below' : yes ? 'You answered yes: do it. Click to take it back' : 'Yes: do it';
       c.no.title = no ? 'You answered no. Click to take it back' : 'No: not now';
       c.yes.setAttribute('aria-label', c.yes.title); c.no.setAttribute('aria-label', c.no.title);
