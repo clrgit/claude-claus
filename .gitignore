@@ -3,3 +3,4 @@ __pycache__/
 *.artifact.tar.gz
 artifacts/*/
 !artifacts/styles/
+*.rpm

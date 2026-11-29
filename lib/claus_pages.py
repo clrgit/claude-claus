@@ -132,6 +132,7 @@ def render(project, name, renumber=False, version=None):
         if vs: scripts = '<script>window.CLAUS_REFRESHED = %s;</script>\n' % json.dumps(stamp(vs[0])[:16]) + scripts
         if vs: claude += '<div class="versions">Earlier versions: %s</div>\n' % ', '.join(
             '<a href="?version=%s" title="The page as it was before it was regenerated, with its conversations, read only">%s</a>' % (v, stamp(v)[:16]) for v in vs)
+    nav.append('  <a href="/_help/" style="margin-top:34px" title="The documentation of claus: install, the page, the commands, how it works">Help &#8599;</a>')
     return ('<title>%s</title>\n%s\n\n<div class="wrap">\n<nav>\n%s\n</nav>\n\n<main>\n%s%s</main>\n</div>\n%s'
             % (html.escape(meta.get('title', name)), style, '\n'.join(nav), '\n'.join(main), claude, scripts))
 
@@ -243,7 +244,7 @@ def earlier(task, d):
     out = []
     for i in re.findall(r'^- .*?\bsession ([0-9a-f]{8}-[0-9a-f-]{27})', text, re.M):
         x = os.path.join(d, i + '.jsonl')
-        if os.path.exists(x) and x not in out: out.append(x)
+        if os.access(x, os.R_OK) and x not in out: out.append(x)   # a transcript that cannot be read is left out
     return out
 
 # The entries, pieces and tool calls of one transcript, oldest first

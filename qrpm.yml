@@ -1,0 +1,84 @@
+# QRPM configuration file of claus: the command, its library, the page
+# template, the Claude Code plugin, the man page and the documents. Build
+# with 'qrpm' in this directory ('qrpm -f' while the repository has
+# uncommitted changes), see 'qrpm --help'. The rpm lands in this directory
+#
+# The version stands below, where the release tool raises it; the version
+# in plugin/.claude-plugin/plugin.json is set to the same by hand. Raise
+# 'release' when the package is rebuilt without a new version
+#
+# lib/ template/ plugin/ are installed as they are under /usr/share/claus;
+# the command is /usr/bin/claus, which takes /usr/share/claus as its home
+# when it does not lie in a repository. In the repository plugin/bin/claus
+# points at ../../bin/claus; installed it is a link to /usr/bin/claus
+#
+# /claude
+
+name: claude-claus
+summary: A browser interface for Claude sessions
+description: |
+  claus runs Claude Code sessions for the tasks of a project and serves their
+  pages on localhost: section files rendered at every request, comments of the
+  user kept in a store and handed to the session of the task
+
+# The home of the command: bin/claus looks there, not in /usr/share/NAME
+home: /usr/share/claus
+
+# The version stands here because the release tool reads and raises it here
+version: 0.1.0
+release: 1
+
+# qrpm has no setting for the architecture: the second line of the value
+# lands in the spec under "License:" and makes the package noarch
+license: |-
+  BSD
+  BuildArch: noarch
+
+require:
+  - python3
+
+make: |
+  gzip -9nc man/claus.1 >man/claus.1.gz
+
+$sysbindir:
+  - bin/claus
+
+$home/lib:
+  - lib/claus_help.py
+  - lib/claus_md.py
+  - lib/claus_pages.py
+  - lib/claus_paths.py
+  - lib/claus_server.py
+  - lib/claus_stats.py
+
+$home/template:
+  - template/claude-section.html
+  - template/claude-shim.js
+  - template/review.html
+  - template/worker.md
+
+$home/plugin/.claude-plugin:
+  - plugin/.claude-plugin/plugin.json
+
+$home/plugin/skills/claus:
+  - plugin/skills/claus/SKILL.md
+
+# The link is made by the post routine of the package, so the directory is
+# named for it to be there
+$home/plugin:
+  - dir: bin
+
+$home/plugin/bin:
+  - name: claus
+    symlink: /usr/bin/claus
+
+$syssharedir/man/man1:
+  - man/claus.1.gz
+
+$pckdocdir:
+  - README.md
+
+$pckdocdir/doc:
+  - doc/commands.md
+  - doc/implementation.md
+  - doc/user-guide.md
