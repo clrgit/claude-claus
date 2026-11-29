@@ -23,11 +23,12 @@ it from the directory it is run in, so run it there. Every key is optional:
 | `idle-hours` | `12` | Hours without use after which the session of a task is replaced by a new one |
 | `channel` | `true` | The server tells a session in a terminal that comments wait; `false` turns it off, and the warning about development channels with it |
 | `server-turns` | `true` | The server runs a turn of a task's session when no terminal holds it; `false` turns it off |
+| `usage-log` | `false` | The server keeps the token counts of every task in `tasks/TASK/usage.json`, so they survive a deleted transcript. It holds for the project and is also set by the link "Token-use log" on the index page |
 
 A value under `tasks` holds for that task alone and beats the project's.
 An option of `claus start` beats both (`--user-model M`, `--worker-model M`,
 `--context-limit N`, `--idle-hours H`, `--channel`, `--no-channel`);
-`server-turns` has no option. An unknown key, or a `channel` that is not
+`server-turns` and `usage-log` have no option. An unknown key, or a `channel` that is not
 `true` or `false`, stops `claus start` with an error
 
 ```json

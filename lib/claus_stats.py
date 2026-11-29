@@ -4,9 +4,12 @@
 # transcripts of their workers, which Claude Code keeps in SID/subagents/agent-ID.jsonl beside SID.jsonl (with
 # agent-ID.meta.json, whose agentType names the kind of agent). Every assistant line of a transcript carries
 # the usage of its API message; a message streamed in several content blocks is several lines with the same
-# message id and the same usage, so each id is counted once. The counts are kept in tasks/TASK/usage.json, one
-# record per session and per transcript file, in buckets of an hour (UTC), so they survive a deleted
-# transcript: a file is read again only when its size or mtime differs from the recorded one
+# message id and the same usage, so each id is counted once. tasks/TASK/usage.json is a record of the counts as
+# they were when the task was measured, one record per session and per transcript file, in buckets of an hour
+# (UTC). It is written only while the setting "usage-log" of claus.json is true (default false; the link on the
+# index page sets it, PUT /_setting/usage-log): then the counts survive a deleted transcript. Without it the
+# counts of a transcript that is there are taken from the transcript and those of one that is gone from the
+# record as it stands
 import calendar, glob, html, json, os, re, subprocess, time
 import claus_pages
 
@@ -128,15 +131,30 @@ def agent(meta):
     try: return json.load(open(meta, encoding='utf-8')).get('agentType') or 'agent'
     except (OSError, ValueError, AttributeError): return 'agent'
 
+SCANNED = {}
+
+def setting(project, key='usage-log'):
+    # a true/false setting of the project in claus.json, false when it is not there
+    try: return json.load(open(os.path.join(project, 'claus.json'), encoding='utf-8')).get(key) is True
+    except (OSError, ValueError, AttributeError): return False
+
+def set_setting(project, value, key='usage-log'):
+    f = os.path.join(project, 'claus.json')
+    try: conf = json.load(open(f, encoding='utf-8'))
+    except (OSError, ValueError): conf = {}
+    if not isinstance(conf, dict): conf = {}
+    conf[key] = bool(value)
+    with open(f + '.tmp', 'w', encoding='utf-8') as o: json.dump(conf, o, indent=1); o.write('\n')
+    os.replace(f + '.tmp', f)
+    return conf[key]
+
 def refresh(project, task, sids):
-    # the record of the task (tasks/TASK/usage.json), brought up to date from the transcripts that are there
+    # the record of the task (tasks/TASK/usage.json) with the counts of the transcripts that are there; written
+    # to the file only while the setting usage-log is on
     path = os.path.join(project, 'tasks', task, 'usage.json')
     try: rec = json.load(open(path, encoding='utf-8'))
     except (OSError, ValueError): rec = {}
     if not isinstance(rec.get('sessions'), dict): rec = {'sessions': {}}
-    rec['about'] = ('Tokens used by the sessions of the task and their workers, per transcript file and per hour (UTC): '
-                    'model -> [input, cache write, cache read, output, requests]. Written by the claus server from the '
-                    'transcripts; the record of a transcript that is gone is kept')
     changed = False
     for sid, state in sids:
         main = claus_pages.transcript_file(project, sid)
@@ -150,8 +168,11 @@ def refresh(project, task, sids):
             except OSError: continue
             r = s['files'].get(key) or {}
             if r.get('size') == st.st_size and r.get('mtime') == st.st_mtime: continue
-            try: hours = scan(f)
-            except OSError: continue
+            k = (st.st_size, st.st_mtime)
+            if SCANNED.get(f, (None,))[0] != k:       # read once per state of the file while the server runs
+                try: SCANNED[f] = (k, scan(f))
+                except OSError: continue
+            hours = SCANNED[f][1]
             s['files'][key] = {'size': st.st_size, 'mtime': st.st_mtime, 'role': role, 'agent': kind, 'hours': hours}
             changed = True
         if changed:
@@ -161,7 +182,10 @@ def refresh(project, task, sids):
                 for ms in r['hours'].values():
                     for x in ms.values(): v[:] = [a + b for a, b in zip(v, x)]
             s['totals'] = tot
-    if changed:
+    if changed and setting(project):
+        rec['about'] = ('Tokens used by the sessions of the task and their workers, per transcript file and per hour (UTC): '
+                        'model -> [input, cache write, cache read, output, requests]. Written by the claus server from the '
+                        'transcripts while the setting usage-log is on; the record of a transcript that is gone is kept')
         try:
             with open(path + '.tmp', 'w', encoding='utf-8') as f: json.dump(rec, f, indent=1, sort_keys=True)
             os.replace(path + '.tmp', path)
@@ -296,8 +320,8 @@ def turns(project):
 def stats(project, rs, since, what):
     if not rs: return '<p class="expl">No transcript of a session of a task was found, and no tasks/TASK/usage.json</p>'
     out = '<p class="expl">Since the reset counts from %s. Counted from the transcripts of the sessions of each task and of ' \
-          'their workers, each API request once, by the hour; the all-time figures are kept in tasks/TASK/usage.json, so ' \
-          'they stay when a transcript is deleted. Cache reads are cheap per token but dominate the counts</p>' % esc(what)
+          'their workers, each API request once, by the hour; a transcript that is gone counts as tasks/TASK/usage.json ' \
+          'recorded it; the file is written only while the token-use log is on (the index page). Cache reads are cheap per token but dominate the counts</p>' % esc(what)
     out += '<h3>By task</h3>' + compare(rs, since, lambda r: r[0], 'Task', 'Tokens of every kind used by the sessions of each task and their workers')
     out += '<h3>Session and workers</h3>' + compare(rs, since, lambda r: 'session' if r[3] == 'session' else 'workers (%s)' % r[4], 'Who',
                                                     'The session of a task against the agents it started (workers), by agent type')
@@ -485,10 +509,20 @@ def cost_factors(project):
                  [b[1] for b in body], 'The two factors of the cost of each session: the size of its context at its latest call '
                  '(input, cache write and cache read) and the number of its calls, the latest first', left=2)
 
+def log_switch(project):
+    # the line of the index page that shows and sets the setting usage-log
+    on = setting(project)
+    return ('<p class="expl">Token-use log: <b>%s</b> · <a href="#" title="While it is on the server keeps the counts of every task in '
+            'tasks/TASK/usage.json, so they survive a deleted transcript; the files change at nearly every turn. Off: the files '
+            'are read and not written. The setting is usage-log in claus.json" onclick="fetch(\'/_setting/usage-log\','
+            '{method:\'PUT\',headers:{\'Content-Type\':\'application/json\'},body:JSON.stringify({value:%s})})'
+            '.then(function(){location.reload()});return false">turn %s</a></p>'
+            % ('on' if on else 'off', 'false' if on else 'true', 'off' if on else 'on'))
+
 def index_part(project):
     # what the index page shows above its links; a fault here does not stop the index page
     out = STYLE + KEEP
-    for f in (summary, cost_factors, commits):
+    for f in (summary, log_switch, cost_factors, commits):
         try: out += f(project)
         except Exception as e: out += '<p class="expl">%s: %s</p>' % (f.__name__, esc(repr(e)))
     return out
