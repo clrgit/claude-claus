@@ -589,7 +589,10 @@ def start(a):
     task = next((x for i, x in enumerate(a) if not x.startswith('--') and (i == 0 or a[i - 1] not in valued)), 'main')
     s = settings(project, task, a)
     model = s['user-model']; worker = s['worker-model']
-    here = os.path.relpath(HERE, project)          # relative paths: the tool is used from the project it is in
+    # relative paths when the tool is used from the project it is in; installed, the command is /usr/bin/claus
+    # (claus_paths.COMMAND) and its home /usr/share/claus has no bin/
+    inside = lambda x: os.path.relpath(x, project) if (x + os.sep).startswith(project + os.sep) else x
+    here = inside(HERE); command = inside(claus_paths.COMMAND)
     dry = '--dry-run' in a
     turn = '--turn' in a                            # one turn without a terminal, run by the server: no server start, no channel
     if turn: s['channel'] = False
@@ -604,7 +607,7 @@ def start(a):
             held = p; p = free(project, p + 1)
             print('claus: port %d is held by something that is not the server of this project, the server takes %d' % (held, p))
         log = open(os.path.join(project, '.claus', 'server.log'), 'a')
-        subprocess.Popen([sys.executable, os.path.join(here, 'bin', 'claus'), 'serve', '--port', str(p)], cwd=project,
+        subprocess.Popen([sys.executable, command, 'serve', '--port', str(p)], cwd=project,
                          stdout=log, stderr=log, stdin=subprocess.DEVNULL, start_new_session=True)
         for _ in range(30):
             if listening(p): break
@@ -653,7 +656,7 @@ def start(a):
             if not dry: json.dump(conf, open(mcp, 'w'), indent=1)
             cmd += ['--mcp-config', mcp, '--dangerously-load-development-channels', 'server:claus']
         env = dict(os.environ, CLAUS_TASK=task, CLAUS_URL=url, CLAUS_STORE=url + '/_api',
-                   PATH=os.path.join(here, 'bin') + os.pathsep + os.environ.get('PATH', ''))
+                   PATH=os.path.dirname(command) + os.pathsep + os.environ.get('PATH', ''))
         if turn:                                        # a server started from a Claude session must not pass that session on
             for k in list(env):
                 if k in ('CLAUDECODE', 'CLAUDE_PID', 'CLAUDE_EFFORT') or k.startswith(('CLAUDE_CODE_CHILD', 'CLAUDE_CODE_MESSAGING',
