@@ -28,11 +28,7 @@ home: /usr/share/claus
 version: 0.1.0
 release: 1
 
-# qrpm has no setting for the architecture: the second line of the value
-# lands in the spec under "License:" and makes the package noarch
-license: |-
-  BSD
-  BuildArch: noarch
+license: BSD
 
 require:
   - python3

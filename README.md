@@ -17,7 +17,7 @@ of the task when comments wait
 Claus is installed from the rpm `claude-claus`:
 
 ```sh
-sudo dnf install claude-claus-0.1.0-1.noarch.rpm
+sudo dnf install claude-claus-0.1.0-1.x86_64.rpm
 ```
 
 It puts the command at `/usr/bin/claus`, the program under
