@@ -82,11 +82,20 @@ free one from 8787, kept there. Bind: `127.0.0.1`
 #### stop
 
 ```
-claus stop
+claus stop [--server]
 ```
 
-Stops the process in `.claus/server.pid`. Prints `claus: server stopped`
-or `claus: no server of this project runs`
+Closes the project down: stops the process in `.claus/server.pid` and
+every session of the project. A session of the project is a `claude`
+process whose working directory is the project or below it: one started
+by `claus start`, a turn of the server, or a `claude` started there by
+hand. With `--server` only the server is stopped. Prints `claus: server
+stopped` or `claus: no server of this project runs`, and a line per
+session with its task, process and terminal. Run inside a session it
+leaves that session
+
+`claus start` stops the server by itself when its session ends and no
+other session of the project runs
 
 #### task
 

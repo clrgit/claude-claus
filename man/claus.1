@@ -125,9 +125,18 @@ Port:
 else the first free one from 8787, kept there.
 Bind: 127.0.0.1
 .TP
-.B claus stop
-Stops the process in
-.IR .claus/server.pid .
+.BR "claus stop" " [" \-\-server ]
+Closes the project down: stops the process in
+.I .claus/server.pid
+and every session of the project, which is every
+.B claude
+process whose working directory is the project or below it.
+With
+.B \-\-server
+only the server is stopped. Run inside a session it leaves that session.
+.B claus start
+stops the server by itself when its session ends and no other session of
+the project runs.
 Prints
 .B "claus: server stopped"
 or
