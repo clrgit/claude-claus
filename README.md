@@ -49,7 +49,7 @@ claus url                # the address of the server, e.g. http://localhost:8787
 - `claus serve [--port N] [--bind ADDR]`: runs the server alone, in the
   foreground. `claus start` runs it for you in the background, with its log
   in `.claus/server.log`
-- `claus stop`: stops the server of the project
+- `claus stop`: stops the server and every session of the project (`--server`: the server only)
 
 The address without a page name is the index: a row per task with the state
 of its session and its pages. A page is at `http://localhost:PORT/NAME/`. The

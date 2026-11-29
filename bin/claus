@@ -23,7 +23,7 @@
 #                               the server runs no turn of it. claus start TASK --turn --port N:
 #                               one turn of the session without a terminal (claude -p), as the
 #                               server runs it
-#   claus stop                  stop the server of the project
+#   claus stop [--server]       stop the server and every session of the project (--server: the server only)
 #   claus serve [--port N] [--bind ADDR]
 #                               serve the pages of the project on localhost, with the store
 #                               .claus/store.db behind /_api/PAGE/COLLECTION[/ID]. When comments
@@ -521,6 +521,40 @@ def stop(project):
     os.remove(f)
     return bool(pid)
 
+def sessions(project):
+    # the claude processes of the project: those whose working directory is the project or below it (a session
+    # of claus start, a turn of the server, a claude started there by hand), without the one this command runs
+    # in. [(pid, task or '', terminal or '')]
+    mine, p = set(), os.getpid()
+    while p > 1:
+        mine.add(p)
+        try: p = int(open('/proc/%d/stat' % p).read().rsplit(')', 1)[1].split()[1])
+        except (OSError, ValueError, IndexError): break
+    out = []
+    for n in os.listdir('/proc'):
+        if not n.isdigit() or int(n) in mine: continue
+        try:
+            if open('/proc/%s/comm' % n).read().strip() != 'claude': continue
+            cwd = os.readlink('/proc/%s/cwd' % n)
+            if cwd != project and not cwd.startswith(project + os.sep): continue
+            env = dict(x.split('=', 1) for x in open('/proc/%s/environ' % n).read().split('\0') if '=' in x)
+            try: tty = os.readlink('/proc/%s/fd/0' % n)
+            except OSError: tty = ''
+            out.append((int(n), env.get('CLAUS_TASK', ''), tty if tty.startswith('/dev/pts/') else ''))
+        except OSError: continue
+    return sorted(out)
+
+def stop_all(project, server_only=False):
+    # claus stop: the server and, unless --server, every session of the project; the lines to print
+    said = ['claus: server stopped' if stop(project) else 'claus: no server of this project runs']
+    if server_only: return said
+    for pid, task, tty in sessions(project):
+        try: os.kill(pid, 15)
+        except OSError: continue
+        said.append('claus: session stopped: %s, process %d, %s' % ('task ' + task if task else 'no task', pid, tty or 'no terminal'))
+    if os.environ.get('CLAUS_TASK'): said.append('claus: the session of the task %s, which runs this command, is left' % os.environ['CLAUS_TASK'])
+    return said
+
 DEFAULTS = {'user-model': 'fable', 'worker-model': 'opus', 'context-limit': 150000, 'idle-hours': 12, 'channel': True,
             'server-turns': True, 'usage-log': False}
 FLAGS = ('channel',)                                              # settings that are --KEY / --no-KEY, not --KEY VALUE
@@ -632,7 +666,9 @@ def start(a):
     if turn: os.chdir(project); os.execvpe('claude', cmd, env)
     # in a terminal: claude is a child, the task is held while it runs, a marked session is replaced
     firsts = [(cmd, env, sid)]
-    sys.exit(terminal(project, task, url + '/_api', lambda: firsts.pop() if firsts else build()[:3]))
+    code = terminal(project, task, url + '/_api', lambda: firsts.pop() if firsts else build()[:3])
+    if not sessions(project) and stop(project): print('claus: server stopped, this was the last session of the project')
+    sys.exit(code)
 
 def refresh(name, a):
     # The request to regenerate the page as a decision brief: --begin keeps the files of the page in
@@ -735,7 +771,7 @@ def main(a):
         p = int(opt('--port', 0)) or port(os.getcwd(), choose=True)
         os.makedirs(os.path.join(os.getcwd(), '.claus'), exist_ok=True); open(os.path.join(os.getcwd(), '.claus', 'port'), 'w').write(str(p))   # a --port given is the port of the project from here on
         return claus_server.serve(os.getcwd(), opt('--bind', '127.0.0.1'), p)
-    if cmd == 'stop': return print('claus: server stopped' if stop(root()) else 'claus: no server of this project runs')
+    if cmd == 'stop': return print('\n'.join(stop_all(root(), '--server' in a)))
     if cmd == 'url': return print('http://localhost:%d/' % port(root()))
     if cmd == 'task': return print(task_dir(root(), a[0]))
     if cmd == 'page':
