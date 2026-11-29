@@ -63,8 +63,9 @@ the server runs no turn of the task
   configuration and the `claude` command it would run
 
 An option beats the value of the task in `claus.json`, which beats the
-value of the project. `server-turns` and `usage-log` have no option. `start` exits when the
-port is held by something that is not the server of the project
+value of the project. `server-turns` and `usage-log` have no option. When the
+port is held by something that is not the server of the project, `start`
+takes the next free one, says so and writes it to `.claus/port`
 
 `claus start TASK --turn --port N` is how the server runs one turn of a
 session without a terminal (`claude -p`); it starts no server and no
@@ -281,9 +282,8 @@ out
 - 0: the command did its work, also when `stop` finds no server or
   `refresh --done` finds the request closed
 - 1: an error, with a message on stderr: `claus.json` unreadable or with
-  an unknown key, an option of a setting of `claus.json` only, the port
-  held, a page that exists (`page`) or does not (`refresh`), no comment of
-  that id, `waited` on what is not an answer, `refresh --done` refused.
+  an unknown key, an option of a setting of `claus.json` only, a page
+  that exists (`page`) or does not (`refresh`), no comment of that id, `waited` on what is not an answer, `refresh --done` refused.
   A store that does not answer ends the command with a Python traceback,
   status 1
 - `start` in a terminal: the exit status of `claude`, 128 + N when it was

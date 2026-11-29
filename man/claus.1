@@ -106,9 +106,11 @@ An option beats the value of the task in
 which beats the value of the project.
 .B server\-turns
 has no option.
+When the port is held by something that is not the server of the
+project,
 .B start
-exits when the port is held by something that is not the server of the
-project
+takes the next free one, says so and writes it to
+.IR .claus/port
 .IP
 .B claus start
 .I TASK
@@ -447,7 +449,7 @@ An error, with a message on stderr:
 .I claus.json
 unreadable or with an unknown key, an option of a setting of
 .I claus.json
-only, the port held, a page that exists
+only, a page that exists
 .RB ( page )
 or does not
 .RB ( refresh ),
