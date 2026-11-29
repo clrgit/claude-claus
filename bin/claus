@@ -522,9 +522,9 @@ def stop(project):
     return bool(pid)
 
 DEFAULTS = {'user-model': 'fable', 'worker-model': 'opus', 'context-limit': 150000, 'idle-hours': 12, 'channel': True,
-            'server-turns': True}
+            'server-turns': True, 'usage-log': False}
 FLAGS = ('channel',)                                              # settings that are --KEY / --no-KEY, not --KEY VALUE
-CONF_ONLY = ('server-turns',)                                     # settings of claus.json only, read by the server, no option
+CONF_ONLY = ('server-turns', 'usage-log')                                     # settings of claus.json only, read by the server, no option
 
 def settings(project, task, a):
     # option of claus start > the task's value in claus.json > the project's value there > default

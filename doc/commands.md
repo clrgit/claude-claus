@@ -63,7 +63,7 @@ the server runs no turn of the task
   configuration and the `claude` command it would run
 
 An option beats the value of the task in `claus.json`, which beats the
-value of the project. `server-turns` has no option. `start` exits when the
+value of the project. `server-turns` and `usage-log` have no option. `start` exits when the
 port is held by something that is not the server of the project
 
 `claus start TASK --turn --port N` is how the server runs one turn of a
@@ -240,7 +240,8 @@ out
 
 - `claus.json`: the settings of the project, read by `start` and the
   server: `user-model`, `worker-model`, `context-limit`, `idle-hours`,
-  `channel`, `server-turns`, and `tasks` with the same keys per task. An
+  `channel`, `server-turns`, `usage-log` (written by the server when the
+  link on the index page is used), and `tasks` with the same keys per task. An
   unknown key makes `start` exit
 - `.claus/`: what the command and the server keep for the project
   - `port`: the port of the server

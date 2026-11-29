@@ -455,6 +455,11 @@ def handler(project, store):
             if parts[:1] == ['_api']:
                 if method != 'GET': usage_check(project)
                 return self.api(method, parts[1:], urllib.parse.parse_qs(u.query))
+            if parts == ['_setting', 'usage-log'] and method == 'PUT':
+                # the token-use log on or off (claus.json, "usage-log"), from the link on the index page
+                data = self.body()
+                if not isinstance(data, dict) or not isinstance(data.get('value'), bool): return self.err(400, 'bad_request')
+                return self.send(200, {'usage-log': claus_stats.set_setting(project, data['value'])})
             if method != 'GET': return self.err(405, 'bad_request')
             if parts[:1] == ['_session'] and len(parts) == 2 and claus_pages.source(project, parts[1]):
                 return self.send(200, claus_pages.session(project, parts[1]))
