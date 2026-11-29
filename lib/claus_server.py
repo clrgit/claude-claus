@@ -13,6 +13,8 @@
 import calendar, glob, html, json, mimetypes, os, re, signal, sqlite3, subprocess, sys, threading, time, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import claus_pages
+import claus_help
+import claus_stats
 
 import claus_paths
 SHIM = claus_paths.template('claude-shim.js')
@@ -101,7 +103,7 @@ def turn_waiting(store, name, held=None):
     out = {}
     for i, c in items.items():
         if c.get('by') == 'claude' or not c.get('text') or c.get('handled') or i in answered: continue
-        if released is not None and str(c.get('updatedAt') or c.get('createdAt') or '') > released:
+        if released is not None and not c.get('from') and str(c.get('updatedAt') or c.get('createdAt') or '') > released:   # claus send: never held
             if held is not None: held.append(i)
             continue
         out[i] = (c.get('text'), c.get('updatedAt'), c.get('choice'))
@@ -109,6 +111,17 @@ def turn_waiting(store, name, held=None):
     if r.get('requested') and not str(r.get('done') or '') >= str(r['requested']):
         out['%s %s' % (REFRESH, r['requested'])] = ('refresh',)
     return out, manual
+
+def turn_replies(store, task, names):
+    # the answers to the messages the task sent another task's session (claus send, field from) that it has not seen
+    # (field seenBy), on the pages names, as replies() of bin/claus: {(page, id)}
+    out = set()
+    for name in names:
+        items = {d['id']: d['data'] for d in store.list(name, 'comments')['docs'] if not d.get('deleted')}
+        sent = {i for i, c in items.items() if c.get('from') == task}
+        if sent: out |= {(name, i) for i, c in items.items() if c.get('by') == 'claude' and c.get('replyTo') in sent
+                         and c.get('text') and not c.get('seenBy')}
+    return out
 
 def turn_tasks(project):
     # task -> its page names
@@ -239,8 +252,9 @@ def turn_loop(project, store, port):
     while True:
         time.sleep(TURN_EVERY)
         try:
-            for task, names in sorted(turn_tasks(project).items()):
-                ready = set()
+            tasks = turn_tasks(project)
+            for task, names in sorted(tasks.items()):
+                ready = turn_replies(store, task, [n for ns in tasks.values() for n in ns])   # answers to its claus send: at once
                 for name in names:
                     mine, manual = turn_waiting(store, name)
                     if mine != last.get(name): last[name] = mine; since[name] = time.time()
@@ -375,15 +389,13 @@ def index(project, store):
             pgs.append('<span class="pg">%s</span>' % p)
         rows.append('<tr><td>%s<span class="sub">%s</span></td><td>%s</td><td class="n">%s</td><td>%s</td></tr>' % (
             html.escape(task), re.sub(r'`([^`]+)`', r'<code>\1</code>', html.escape(first_sentence(readme))), sess, ctx, ''.join(pgs)))
-    try: last = [l for l in open(os.path.join(project, '.claus', 'usage.log'), encoding='utf-8').read().splitlines() if l.strip()][-1:]
-    except OSError: last = []
-    foot = ('<p style="font-size:12px;color:#6b6a65"><a href="/_usage" style="color:inherit">%s</a></p>' % html.escape(last[0])
-            if last else '')
+    foot = claus_stats.index_part(project)            # the summary of the usage and the outstanding commits
     art = os.path.join(project, 'artifacts')
     other = sorted(n for n in (os.listdir(art) if os.path.isdir(art) else []) if os.path.isfile(os.path.join(art, n, 'index.html')))
     if other: foot = '<p>Pages outside the tasks: %s</p>' % ', '.join('<a href="/%s/">%s</a>' % (n, n) for n in other) + foot
-    foot += '<p class="foot"><a href="/_turns" title="The turns the server has run, the last 100 lines of .claus/turns.log">Turns</a> · ' \
-            '<a href="/_usage" title="The usage of the subscription, the last 100 lines of .claus/usage.log">Usage</a></p>'
+    foot += '<p class="foot"><a href="/_turns#turns" title="The turns the server has run (.claus/turns.log)">Turns</a> · ' \
+            '<a href="/_usage" title="The usage of the subscription and the tokens of the tasks">Usage</a> · ' \
+            '<a href="/_help/" title="The documentation of claus">Help</a></p>'
     ref = open(claus_pages.TEMPLATE, encoding='utf-8').read()
     style = ref[ref.index('<style>'):ref.index('</style>') + 8]
     return ('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
@@ -452,9 +464,23 @@ def handler(project, store):
                 if t: held[t] = max(held.get(t, 0), time.time() + (min(int(n), 3600) if n.isdigit() else HELD))
                 return self.send(200, {k: max(0, round(v - time.time())) for k, v in held.items()})
             if parts in (['_usage'], ['_turns']):
+                # a page (lib/claus_stats.py); ?raw: the last 100 lines of the log as text
+                if 'raw' not in urllib.parse.parse_qs(u.query, keep_blank_values=True):
+                    return self.send(200, claus_stats.page(project), 'text/html')
                 try: lines = open(os.path.join(project, '.claus', parts[0][1:] + '.log'), encoding='utf-8').read().splitlines()[-100:]
                 except OSError: lines = []
                 return self.send(200, ''.join(l + '\n' for l in lines), 'text/plain')
+            if parts[:1] == ['_help']:
+                # the documentation of claus as pages (lib/claus_help.py): the list, or one document
+                if len(parts) == 1 and not path.endswith('/'): return self.send(301, b'', 'text/plain', [('Location', '/_help/')])
+                h = claus_help.index() if len(parts) == 1 else claus_help.document(parts[1]) if len(parts) == 2 else None
+                return self.send(200, h, 'text/html') if h else self.err(404, 'not_found')
+            if parts[:1] == ['_doc'] and len(parts) == 2 and re.match(r'^[A-Za-z0-9][A-Za-z0-9_-]*\.md$', parts[1]):
+                # the documents of claus itself as text (as pages: /_help/): README.md, the others in doc/
+                readme, docdir = claus_paths.docs()
+                f = readme if parts[1] == 'README.md' else os.path.join(docdir, parts[1])
+                if not os.path.isfile(f): return self.err(404, 'not_found')
+                return self.send(200, open(f, 'rb').read(), 'text/plain')
             if path == '/_shim/claude-shim.js': return self.send(200, open(SHIM, 'rb').read(), 'text/javascript')
             if not parts or parts == ['artifacts.html']: return self.send(200, index(project, store), 'text/html')
             if any(p.startswith('.') for p in parts) or not NAME.match(parts[0]): return self.err(404, 'not_found')

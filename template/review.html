@@ -352,7 +352,7 @@
       if (s.name !== 'comments' || !s.last) return;
       s.last.docs.forEach(function (d) {
         var c = d.data() || {};
-        if (c.by !== 'claude' && c.text && !c.handled && String(c.updatedAt || c.createdAt || '') > released) n++;
+        if (c.by !== 'claude' && !c.from && c.text && !c.handled && String(c.updatedAt || c.createdAt || '') > released) n++;
       });
     });
     return n;
@@ -378,7 +378,7 @@
   // session is given them
   // For the comment script: whether a comment has been handed to Claude, and
   // a word when that may have changed
-  window.clausSync = { handed: function (c) { return mode !== 'manual' || String(c.updatedAt || c.createdAt || '') <= released; } };
+  window.clausSync = { handed: function (c) { return mode !== 'manual' || !!c.from || String(c.updatedAt || c.createdAt || '') <= released; } };
   function told() { document.dispatchEvent(new Event('claus-sync')); }
   function release(m) {
     mode = m; released = new Date().toISOString();
@@ -745,6 +745,7 @@
     var line = el('div', 'cm-line');
     var item = el('div', 'cm-item');
     if (quote && c.label) item.appendChild(el('div', 'cm-quote', '“' + c.label + '…”'));
+    if (c.from) item.appendChild(el('div', 'cm-quote', 'from task ' + c.from));   // a message of claus send
     item.appendChild(el('div', 'cm-text', c.text));
     line.appendChild(item);
     if (closed(id)) {

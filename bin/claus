@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# claus - the command of claude-claus. Used from its repository for now.
+# claus - the command of claude-claus.
 # Run it in the directory of a project.
 #
 #   claus start [TASK] [--user-model M] [--worker-model M] [--context-limit N] [--idle-hours H]
@@ -71,6 +71,13 @@
 #   claus waited ANSWER-ID [N,N]
 #                               the paragraphs N of the answer no longer wait (all when none
 #                               given): they leave its field waits; prints what is left
+#   claus send TASK             the text on stdin becomes a message to the session of the task TASK of the project,
+#                               from the session of $CLAUS_TASK: stored as a message of the box in Session on the first
+#                               page of TASK (fields by "task SENDER", from SENDER), never held back by manual mode.
+#                               The receiver's claus comments prints it, claus answer ID answers it; the answer comes,
+#                               once, with the sender's claus comments (and its wait, channel, server turn).
+#                               claus comments and a server turn begin with the entries of the other tasks'
+#                               conversation.md not seen yet by the task (.claus/seen.json)
 #   claus move ID ITEM LABEL    point a comment at rewritten text
 #   claus refresh NAME [--begin | --done]
 #                               the request to regenerate the page NAME from scratch as a decision
@@ -91,7 +98,9 @@
 import json, os, ssl, sys, urllib.request, urllib.parse, datetime, glob, collections, socket, subprocess, time, uuid
 
 # The one setting of where claus is installed; every other path is in lib/claus_paths.py
-HERE = os.environ['CLAUS_HOME'] = os.path.abspath(os.environ.get('CLAUS_HOME') or os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+HERE = os.environ.get('CLAUS_HOME') or os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+if not os.path.isfile(os.path.join(HERE, 'lib', 'claus_paths.py')): HERE = '/usr/share/claus'     # installed: the command is /usr/bin/claus
+HERE = os.environ['CLAUS_HOME'] = os.path.abspath(HERE)
 sys.path.insert(0, os.path.join(HERE, 'lib'))
 import claus_paths
 from claus_pages import contexts, transcript_file                 # the context size of each call of a transcript
@@ -138,14 +147,15 @@ def docs(page, collection='comments'):
 
 def waiting(page, every=False, held=None):
     # In manual mode (the document sync/state of the page) a comment made or
-    # changed after the last Sync is held back: the user has not released it
+    # changed after the last Sync is held back: the user has not released it. A message of another
+    # task's session (claus send, field from) is not the user's and is never held back
     items = docs(page); st = docs(page, 'sync').get('state') or {}
     released = st.get('released', '') if st.get('mode') == 'manual' else None
     answered = {c.get('replyTo') for c in items.values() if c.get('by') == 'claude'}
     for i, c in sorted(items.items(), key=lambda x: x[1].get('createdAt', '')):
         if c.get('by') == 'claude' or not c.get('text'): continue
         if not every and (c.get('handled') or i in answered): continue
-        if not every and released is not None and str(c.get('updatedAt') or c.get('createdAt') or '') > released:
+        if not every and released is not None and not c.get('from') and str(c.get('updatedAt') or c.get('createdAt') or '') > released:
             if held is not None: held.append(i)
             continue
         yield i, c
@@ -185,7 +195,7 @@ def listing(names, every=False, heads=True, verbose=False):
         for i, c in rows:
             seen[name, i] = (c.get('text'), c.get('updatedAt'), c.get('choice'))
             label = (c.get('label') or '') if verbose else (c.get('label') or '')[:50]
-            if str(c.get('item', '')).startswith('session:'): head = '%s message' % i
+            if str(c.get('item', '')).startswith('session:'): head = '%s message%s' % (i, ' from the task %s' % c['from'] if c.get('from') else '')
             else: head = '%s on %s "%s"' % (i, c.get('item'), label.replace('\n', ' '))
             out.append('%s%s:\n    %s' % (head, ' [%s]' % c['choice'] if c.get('choice') else '', c['text'].replace('\n', '\n    ')))
             p = paragraph(name, c.get('item'), items) if verbose else None
@@ -195,7 +205,80 @@ def listing(names, every=False, heads=True, verbose=False):
             seen[name, REFRESH] = (ask,)
             out.append('refresh requested: regenerate the page %s as a decision brief (after handling its comments): run claus '
                        'refresh %s --begin, rewrite its section files, then run: claus refresh %s --done' % (name, name, name))
+    t = os.environ.get('CLAUS_TASK'); rs = replies(t, every) if t and heads else []
+    if rs: out.append('== answers to the messages of the task %s (claus send)' % t)
+    for name, j, m, r in rs:
+        seen[name, j] = (r.get('text'),); REPLIES.add((name, j))
+        out.append('%s answer of the task %s (page %s) to the message %s "%s":\n    %s' % (j, page_task(name), name, r.get('replyTo'),
+                   ' '.join(str(m.get('text', '')).split())[:50], str(r.get('text', '')).replace('\n', '\n    ')))
     return ''.join(x + '\n' for x in out), seen
+
+REPLIES = set()                                 # (page, id) of the answers to messages of claus send that listing printed
+
+def replies(task, every=False):
+    # the answers to the messages task sent another task's session (claus send: field from) that it has not seen
+    # (field seenBy of the answer; every: those too): [(page, answer id, message, answer)]
+    out = []
+    for name in pages(root()):
+        items = docs(name); sent = {i: c for i, c in items.items() if c.get('from') == task}
+        out += [(name, j, sent[r['replyTo']], r) for j, r in sorted(items.items(), key=lambda x: x[1].get('createdAt', ''))
+                if sent and r.get('by') == 'claude' and r.get('replyTo') in sent and r.get('text') and (every or not r.get('seenBy'))]
+    return out
+
+def seen_replies(seen):
+    # mark the answers of claus send that were printed as seen by the sender
+    for name, j in [k for k in seen if k in REPLIES]: call('PATCH', name, 'comments/' + urllib.parse.quote(j, safe=''), {'seenBy': now()})
+
+def page_task(name):
+    # the task of a page (tasks/TASK/pages/NAME/), or '?'
+    import claus_pages
+    d = claus_pages.source(root(), name); parts = os.path.relpath(d, root()).split(os.sep) if d else []
+    return parts[1] if len(parts) == 4 and parts[0] == 'tasks' else '?'
+
+SHARED_MAX = 1500                               # characters of new conversation entries printed per other task
+
+def entries(f):
+    # the entries of a conversation.md: the list items of its section Conclusions that start with a date, with their
+    # continuation lines (indented, up to a blank line)
+    try: lines = open(f, encoding='utf-8').read().split('\n')
+    except OSError: return []
+    out = []; inside = False; cur = None
+    for l in lines:
+        if l.startswith('## '): inside = l[3:].strip().lower() == 'conclusions'; cur = None
+        elif inside and l.startswith('- 20'): cur = [l]; out.append(cur)
+        elif cur is not None and l[:1] in (' ', '\t') and l.strip(): cur.append(l)
+        else: cur = None
+    return ['\n'.join(e) for e in out]
+
+def shared(task, mark=True):
+    # the entries of the other tasks' conversation.md that task has not seen, as text; the seen ones are kept per
+    # reading task as hashes in .claus/seen.json. A file read the first time is marked seen whole and only counted;
+    # at most SHARED_MAX characters per task are printed, the rest is marked seen too
+    import hashlib
+    if not task: return ''
+    project = root(); f = os.path.join(project, '.claus', 'seen.json')
+    try: seen = json.load(open(f))
+    except (OSError, ValueError): seen = {}
+    mine = seen.setdefault(task, {}); out = []
+    for conv in sorted(glob.glob(os.path.join(project, 'tasks', '*', 'conversation.md'))):
+        other = os.path.basename(os.path.dirname(conv))
+        if other == task: continue
+        es = entries(conv); hs = [hashlib.sha1(' '.join(e.split()).encode()).hexdigest()[:16] for e in es]
+        if other not in mine:
+            if es: out.append('%s: %d entries, not shown' % (other, len(es)))
+        else:
+            new = [e for e, h in zip(es, hs) if h not in set(mine[other])]; text = []; n = 0
+            for e in new:
+                if n + len(e) > SHARED_MAX:
+                    if not text: text.append(e[:SHARED_MAX])
+                    text.append('... more in tasks/%s/conversation.md' % other); break
+                text.append(e); n += len(e) + 1
+            if text: out.append('%s:\n%s' % (other, '\n'.join(text)))
+        mine[other] = hs
+    if mark:
+        try: json.dump(seen, open(f + '.new', 'w'), indent=1); os.replace(f + '.new', f)
+        except OSError as e: print('claus: %s: %s' % (f, e), file=sys.stderr)
+    return '== new in the conversations of the other tasks\n%s\n' % '\n'.join(out) if out else ''
 
 REFRESH = '(refresh)'                           # the key of an open refresh request among the waiting comments of watch()
 
@@ -221,6 +304,7 @@ def watch(page, quiet, verbose=False, every=False):
                 if not mine: continue
                 manual = (docs(name, 'sync').get('state') or {}).get('mode') == 'manual'
                 if manual or (name, REFRESH) in mine or time.time() - since[name] >= quiet: ready.append(name)
+            ready += sorted({k[0] for k in seen if k[0] not in names})        # answers to claus send, on other tasks' pages: at once
         except Exception:
             ready = []                              # the server does not answer: try again
         if ready: yield text, seen, ready
@@ -307,8 +391,8 @@ def terminal(project, task, store, build):
 def wait(page, quiet, verbose=False, every=False):
     # Block until comments wait, print them as claus comments does. The session handles them
     # next and polls no more meanwhile, so the task is held for WAIT_HOLD
-    text = next(watch(page, quiet, verbose, every))[0]
-    hold(WAIT_HOLD); sys.stdout.write(text)
+    text, seen, _ = next(watch(page, quiet, verbose, every))
+    hold(WAIT_HOLD); sys.stdout.write(text); seen_replies(seen)
 
 # The channel: claude talks MCP (JSON-RPC, a line each) to it on stdin and stdout.
 # The v2 MCP runtime does not register a channel that negotiates 2026-07-28, so it
@@ -522,7 +606,7 @@ def start(a):
         cmd = ['claude', '--plugin-dir', os.path.join(here, 'plugin'), '--model', model, '--agents', json.dumps(agents),
                '--autocompact', str(s['context-limit']), '--name', '%s-%s' % (os.path.basename(project), task), '--append-system-prompt', prompt]
         cmd += ['--session-id', sid] if fresh else ['--resume', sid]
-        if turn: cmd += ['-p', TURN_PROMPT, '--permission-mode', 'acceptEdits', '--output-format', 'json']
+        if turn: cmd += ['-p', shared(task, not dry) + TURN_PROMPT, '--permission-mode', 'acceptEdits', '--output-format', 'json']
         if s['channel']:
             # claude runs the channel as an MCP server; absolute paths, it may start it elsewhere
             mcp = os.path.join(project, '.claus', 'channel.json')
@@ -614,6 +698,23 @@ def refresh(name, a):
              'done %s (requested %s)' % (r.get('done'), r['requested']) if r.get('requested') else 'none')
     print('refresh of %s: %s; earlier versions in %s: %s' % (name, state, os.path.relpath(hist, root()), ', '.join(old) or 'none'))
 
+def send(task):
+    # claus send TASK: the text on stdin becomes a message to the session of the task TASK, from the task of this session
+    # ($CLAUS_TASK): stored as a message of the box in Session is, on the first page of TASK, with by and from
+    use = 'usage: claus send TASK < MESSAGE (a message to the session of the task TASK, from the session of $CLAUS_TASK)'
+    if not task or os.isatty(0): sys.exit(use)
+    text = sys.stdin.read().strip(); sender = os.environ.get('CLAUS_TASK'); project = root()
+    if not text: sys.exit(use)
+    if not sender: sys.exit('claus: send: $CLAUS_TASK is not set: only the session of a task sends (claus start sets it)')
+    if sender == task: sys.exit('claus: send: %s is the task of this session' % task)
+    if not os.path.isfile(os.path.join(project, 'tasks', task, 'README.md')): sys.exit('claus: send: no task %s (tasks/%s/README.md)' % (task, task))
+    ps = sorted(os.path.basename(os.path.dirname(f)) for f in glob.glob(os.path.join(project, 'tasks', task, 'pages', '*', 'page.json')))
+    if not ps: sys.exit('claus: send: the task %s has no page to take the message (claus page NAME --task %s makes one)' % (task, task))
+    t = now(); i = 'claude-%d-%s' % (time.time() * 1000, uuid.uuid4().hex[:5])
+    call('PUT', ps[0], 'comments/' + i, {'section': 'claude', 'item': 'session:' + t, 'label': 'Message', 'text': text,
+                                         'createdAt': t, 'updatedAt': t, 'by': 'task ' + sender, 'from': sender})
+    print('sent %s to the task %s, on the page %s; its answer comes with claus comments' % (i, task, ps[0]))
+
 def find(i):
     # the page a comment is on
     for name in pages(root()):
@@ -631,7 +732,9 @@ def main(a):
     if cmd == 'serve':
         import claus_server
         opt = lambda k, d: a[a.index(k) + 1] if k in a else d
-        return claus_server.serve(os.getcwd(), opt('--bind', '127.0.0.1'), int(opt('--port', port(os.getcwd(), choose=True))))
+        p = int(opt('--port', 0)) or port(os.getcwd(), choose=True)
+        os.makedirs(os.path.join(os.getcwd(), '.claus'), exist_ok=True); open(os.path.join(os.getcwd(), '.claus', 'port'), 'w').write(str(p))   # a --port given is the port of the project from here on
+        return claus_server.serve(os.getcwd(), opt('--bind', '127.0.0.1'), p)
     if cmd == 'stop': return print('claus: server stopped' if stop(root()) else 'claus: no server of this project runs')
     if cmd == 'url': return print('http://localhost:%d/' % port(root()))
     if cmd == 'task': return print(task_dir(root(), a[0]))
@@ -647,8 +750,10 @@ def main(a):
         open(os.path.join(d, '99-changes.md'), 'w').write('## All changes {#changes}\n\nEvery correction to what this page says, newest first\n\n| Version | Date | What changed |\n|---|---|---|\n| 1 | %s | The first version |\n' % today)
         return print('%s\nhttp://localhost:%d/%s/' % (d, port(root(), choose=True), name))
     if cmd == 'comments':
-        return sys.stdout.write(listing([page] if page else task_pages(root(), '--all' in a), '--every' in a, heads=not page,
-                                        verbose='--verbose' in a)[0])
+        sh = shared(os.environ.get('CLAUS_TASK'))
+        text, seen = listing([page] if page else task_pages(root(), '--all' in a), '--every' in a, heads=not page, verbose='--verbose' in a)
+        sys.stdout.write(sh + text); return seen_replies(seen)
+    if cmd == 'send': return send(a[0] if a else None)
     if cmd == 'channel':
         global STORE
         if a[:1] == ['-p'] or '-p' in a: page = a[a.index('-p') + 1]

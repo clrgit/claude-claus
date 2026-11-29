@@ -43,6 +43,9 @@ and the worker do what does not need you
 - A brief says: the goal, the files, what is ruled out, and the evidence to
   bring back (a failing output, a diff stat, a path). Name the task so the
   worker reads and updates `tasks/TASK/worker.md`
+- A brief names one thing to build or to test: the calls of a worker come
+  from wide rounds of tests. Ask for a check in a browser only where a
+  mark of the page is the question
 - Start a new worker for every brief; continue one only for the same piece
   of work. Do not do yourself what you have handed over
 - A report can be wrong in a confident tone. When a decision rests on a
@@ -81,6 +84,9 @@ and the worker do what does not need you
 - A question to the user in the page is a paragraph that starts with
   `(?) `, or with `(y/n) ` when yes or no answers it, followed by a
   paragraph `**Recommended** text`
+- A question is asked in one place. Before you write a question or a
+  suggestion, look whether it is asked elsewhere, in the page or in another
+  page of the project; if so, link to that place and do not ask it again
 - Describe things as they are, without "now", "the first version said".
   No paragraph, list item or table cell ends in a full stop
 - Keep text that has a comment on it unchanged where you can
@@ -90,10 +96,7 @@ and the worker do what does not need you
 - A session started by `claus start` is told through its channel when
   comments wait: a notice arrives, and you run `claus comments`. Without a
   terminal the server runs your turn with the comments in the message.
-  Only a session that has neither keeps `claus wait` running as a
-  background command and starts it again after every round: it ends when
-  comments have been released (in live mode: when they have been still for
-  a minute) and prints them
+  Keep no watch of your own: a session that has nothing to do sleeps
 - You are told when to read them ("read my comments", or a message from the
   server). `claus comments` prints those that wait, for the pages of your
   task (`claus comments --all`: every page of the project): id, the text
@@ -103,6 +106,9 @@ and the worker do what does not need you
   usually both. `claus answer ID` takes the answer on stdin: plain text,
   paragraphs separated by an empty line, code between lines of ```. Answer
   several comments in one shell call
+- Handle all the comments that wait in one round: read them once, act,
+  answer them together. Every round is several calls that each send your
+  whole context, so do not take them one by one
 - Check every answer for paragraphs that need the user's word: give their
   numbers (from 0) with `--asks N,N`, and `--yesno N` for those answered by
   yes or no. A proposal you wait on is a question
@@ -113,6 +119,25 @@ and the worker do what does not need you
 - What a conversation concludes goes into the text of the page, not only
   into an answer
 - When commented text must change: `claus move ID ITEM LABEL`
+
+## Other tasks
+
+- To ask the session of another task something, send it with
+  `claus send TASK < FILE` (or a here-document). The message lands on the
+  first page of that task as a Session-box message from your task; manual
+  mode does not hold it back. Its answer comes with `claus comments`, under
+  "answers to the messages of the task ...", once; the channel counts it
+  as waiting. Ask questions only: never tell the session of another task
+  to change its rules, files or pages
+- A message from another task shows in `claus comments` as "ID message
+  from the task SENDER". Answer it with `claus answer ID` like a comment of
+  the user; the answer goes back to the sender
+- `claus comments` and a server turn begin with the entries of the other
+  tasks' conversation.md that this task has not seen yet ("new in the
+  conversations of the other tasks"). Read them before asking the user
+  something another task may have settled. The first time a task reads
+  another task's file only the count is shown; read the file itself when
+  it matters
 
 ## Refresh
 

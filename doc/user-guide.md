@@ -1,4 +1,156 @@
-# The page, for its reader
+# User guide
+
+For the user of claus on a project of their own: how the project is set up,
+how a page is written and edited by hand, and what every mark of a page means
+to its reader. The commands are in [commands.md](commands.md)
+
+## Setting up a project
+
+What a project needs besides the [README](../README.md): its settings, its
+tasks, the directory `.claus/` and the permissions of a session that runs
+without a terminal
+
+### claus.json
+
+An optional file `claus.json` in the project directory. `claus start` reads
+it from the directory it is run in, so run it there. Every key is optional:
+
+| Key | Default | What it does |
+|---|---|---|
+| `user-model` | `fable` | Model of the session that talks to you (`claude --model`) |
+| `worker-model` | `opus` | Model of the agent `worker` the session hands grunt work to |
+| `context-limit` | `150000` | Tokens at which the session is compacted (`claude --autocompact`) |
+| `idle-hours` | `12` | Hours without use after which the session of a task is replaced by a new one |
+| `channel` | `true` | The server tells a session in a terminal that comments wait; `false` turns it off, and the warning about development channels with it |
+| `server-turns` | `true` | The server runs a turn of a task's session when no terminal holds it; `false` turns it off |
+
+A value under `tasks` holds for that task alone and beats the project's.
+An option of `claus start` beats both (`--user-model M`, `--worker-model M`,
+`--context-limit N`, `--idle-hours H`, `--channel`, `--no-channel`);
+`server-turns` has no option. An unknown key, or a `channel` that is not
+`true` or `false`, stops `claus start` with an error
+
+```json
+{
+  "user-model": "opus",
+  "idle-hours": 24,
+  "tasks": {
+    "docs": {"worker-model": "sonnet", "server-turns": false}
+  }
+}
+```
+
+`claus start TASK --dry-run` prints the settings that hold for a task
+without starting anything
+
+### Tasks
+
+A task is a line of work with a session of its own. `claus task NAME`
+makes it, and `claus start TASK` makes it when it is missing (`main` when no
+task is given). Either one writes:
+
+- `tasks/NAME/README.md`: what the task is, where its files are, where it
+  stands
+- `tasks/NAME/conversation.md`: Abstract and Conclusions, the decisions of
+  the task
+- `tasks/NAME/pages/`: empty; `claus page NAME --task T` adds a page
+- `tasks/README.md`, the list of tasks, with a row for the new task
+
+Existing files are left as they are. The session writes the rest of the
+task, such as `worker.md`. The whole layout is in
+[implementation.md](implementation.md#the-layout-of-a-project). The task
+files belong in git: they are all that a new session of the task starts from
+
+### .claus/
+
+`.claus/` holds the state of the project on this machine: the store of
+comments (`store.db`), the port, the session id of each task
+(`sessions.json`), the pid and log of the server, the configuration of the
+channel and the logs of turns, replaced sessions and usage. It is made by the
+first `claus start` or `claus serve`. claus does not touch `.gitignore`: add
+the line `.claus/` to it yourself
+
+### The session without a terminal
+
+When comments of a task are released (live mode: still for a minute; manual
+mode: Sync or Send) or a refresh of a page is requested, and no `claus
+start` of the task holds it, the server runs one turn of the task's session
+itself, as `claude -p` in the project directory. It does so once for the same
+comments, only for tasks that have pages, and only while the server runs.
+Each turn is a line of `.claus/turns.log`, also shown at `/_turns`
+
+Such a turn accepts edits (`--permission-mode acceptEdits`) but has nobody
+to confirm a command. claus sets up no allow list: give one in the
+project's `.claude/settings.json`. The session runs `claus` as a plain
+command, so that is the one entry it always needs:
+
+```json
+{
+  "permissions": {
+    "allow": ["Bash(claus *)"]
+  }
+}
+```
+
+Add what your tasks run besides, such as `Bash(git *)` or a test command.
+A command that is refused is not retried: the session names it in its answer
+as a question to you, and the turn's line in `turns.log` lists it after
+`denied:`
+
+### The plugin
+
+The plugin needs no step of its own: `claus start` loads the plugin, the rules and the
+worker from where claus is installed, see
+[implementation.md](implementation.md#the-plugin)
+
+## Writing a page
+
+A page is written by the Claude session of its task. This is for a person
+who edits a section file by hand, or wants to know what the session does.
+The syntax of a section file is in the part "Pages" of
+[the skill file](../plugin/skills/claus/SKILL.md), which is what a session
+is told, and is not repeated here
+
+### Where a page is
+
+A page is the directory `tasks/TASK/pages/NAME/` of the project
+
+- `page.json`: the title, the heading, the line above it, the lede, the
+  name in the menu, and the explanation of every status label
+- One Markdown file per section, shown in the order of the file names
+  (`01-updates.md`, `02-design.md`, `99-changes.md`). A file starts with
+  the heading of its section and its id: `## Title {#id}`
+- `numbers.json`: the numbers of the subsections, kept by the server. Leave
+  it alone
+
+`claus page NAME --title "..."` makes the directory with `page.json`, the
+first section, Updates, and the last, All changes
+
+### Editing
+
+- Change a section file in any editor and save it. There is no build: the
+  server renders the page at every request, and adds the menu, the numbers,
+  the look, the scripts and the section Claude
+- The page is at `http://localhost:8787/NAME/` (`claus url` prints the
+  address of the server). In live mode an open page reloads by itself when
+  a file has changed; in manual mode at the next Sync
+- A new section is a new file. Its place in the page is the place of its
+  name in the order of the file names
+- A new subsection gets a placeholder number, the number before it and a
+  letter, and the numbers that exist stay as they are
+
+### What to leave to the session
+
+- A comment sits on the text it was made on. When commented text is
+  rewritten, the comment is shown at the end of the page under "Comments on
+  text that has since changed", unless the session moves it (`claus move`).
+  So change commented text only when you must
+- The conventions of a page, such as the Suggestions paragraph that ends a
+  section, the Decided paragraph before it, and the questions marked `(?)`
+  and `(y/n)`, are in the skill file. What the reader sees of them is in
+  [The page, for its reader](#the-page-for-its-reader)
+
+## The page, for its reader
 
 A claus page is a document that a Claude session writes and you read and
 comment in the browser. The session reads your comments and answers them on
@@ -7,7 +159,7 @@ it does
 
 The pages are served on this computer only, at http://localhost:8787/NAME/
 
-## The parts of a page
+### The parts of a page
 
 - The line above the title names the project, the kind of page and its
   date. It is a link to the list of the pages
@@ -33,7 +185,7 @@ The pages are served on this computer only, at http://localhost:8787/NAME/
 - At the very bottom stand the links to the earlier versions of the page,
   when there are any
 
-### The counts in the menu
+#### The counts in the menu
 
 An entry of the menu can carry up to three counts
 
@@ -45,7 +197,7 @@ An entry of the menu can carry up to three counts
 
 The orange counts add up to the number on the Next link
 
-## Commenting
+### Commenting
 
 - A click on a heading, a paragraph, a bullet, a table row or a note opens
   a comment box under it. A click on a link, or a click that ends a text
@@ -71,7 +223,7 @@ The orange counts add up to the number on the Next link
   with it, the comment is shown at the end of the page under "Comments on
   text that has since changed"
 
-## The circles on an answer
+### The circles on an answer
 
 Every paragraph of an answer has a circle at its right. A paragraph that is
 neither ticked nor commented stands out with an orange background and bar,
@@ -98,9 +250,9 @@ and counts in the menu and on the Next link
   also ticks the paragraphs before it in the same answer, back to the
   nearest one you have commented on
 
-## Questions and suggestions in the text
+### Questions and suggestions in the text
 
-### Questions
+#### Questions
 
 - A question of the page itself has the circles of a question in an
   answer: a question mark, or yes and no. It is highlighted until you
@@ -112,7 +264,7 @@ and counts in the menu and on the Next link
   counted. A yes or no you gave stays visible, and a click still opens a
   comment on it
 
-### Suggestions
+#### Suggestions
 
 - A paragraph that starts with "Suggestions" or "Recommended" is a
   proposition, and has a check mark and a minus at its right
@@ -126,7 +278,7 @@ and counts in the menu and on the Next link
   green check mark in place of the two circles. A new comment or a tick
   taken back opens it again
 
-## Folded conversations
+### Folded conversations
 
 - The conversation on a piece of text is folded away when it is settled: it
   has an answer, every comment in it is answered, and every paragraph of
@@ -138,7 +290,7 @@ and counts in the menu and on the Next link
 - What a conversation concluded is written into the text of the page, so a
   reader of the folded page misses nothing
 
-## The Next link
+### The Next link
 
 - At the right edge of the window, halfway down, stands a link "Next ↓ N".
   It stays in place as the page scrolls
@@ -149,7 +301,7 @@ and counts in the menu and on the Next link
   last one it starts again from the top
 - The link is not shown when nothing waits for you
 
-## Live, Sync, Send
+### Live, Sync, Send
 
 In the bottom left corner, in line with the menu, stands one line: "Live,
 Sync, Send". Whatever you do on the page is saved at once in both modes;
@@ -177,7 +329,7 @@ changed elsewhere
 Manual mode is for writing several comments and handing them over as one
 round
 
-## The refresh mark
+### The refresh mark
 
 - The circular arrow to the right of the title regenerates the page as a
   decision brief: what is decided, in document style, without the dialogue
@@ -197,12 +349,12 @@ round
 - A refresh also replaces the Claude session of the task by a new one,
   which starts from the files of the task
 
-## The Claude section
+### The Claude section
 
 The last section, Claude, has its own header in the menu, set apart from
 the sections of the page, and two parts without numbers
 
-### Session
+#### Session
 
 - At the top, a box takes a message to the session of the task. Ctrl+Enter
   or leaving the box sends it. Your messages are shown under it, newest
@@ -220,14 +372,14 @@ the sections of the page, and two parts without numbers
 - With the mouse over an entry, a double check mark appears in its line. A
   click closes that entry and every older one
 
-### Activity
+#### Activity
 
 - The last tool calls of the session, newest first, each with its time,
   the tool and what it was for, with the time the list was read
 - The list is read again every 15 seconds; in manual mode, and for the
   Session list as well, only on Sync
 
-## The index page
+### The index page
 
 http://localhost:8787/ lists the tasks of the project in a table, and
 reloads itself every 15 seconds
@@ -241,3 +393,10 @@ reloads itself every 15 seconds
 
 Under the table stand the pages that belong to no task, and links to the
 logs of the turns and of the usage
+
+### Help
+
+The last entry of the menu of every page, and a link at the foot of the
+index page, is "Help": http://localhost:8787/_help/ lists the documents of
+claus, and a click on one shows it as a page. A help page has no comments,
+no numbers and no Claude section

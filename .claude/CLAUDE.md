@@ -8,7 +8,9 @@
   commit whose message lists the parts, one `* ` bullet of a few words per
   line, then an empty line and `/claude` on the last line. No
   `Co-Authored-By` or other
-  trailer (the user, 2026-11-26). Commit only when asked
+  trailer (the user, 2026-11-26). A message the user gives is used as it
+  is, without ` /claude` (the user, 2026-11-27: "when I tell you the
+  commit message you should not add a "/claude""). Commit only when asked
 - Nothing of this project is published to danak (`publish-artifact`).
   The pages are served by the project's own server on
   localhost only: `bin/claus serve` in the project directory,
@@ -36,8 +38,14 @@
 - Every answer to a comment is checked for paragraphs that need the
   user's input: they go into `--asks`, and into `--yesno` when yes or no
   answers them
-- The sessions of other projects (prick-lang and so on) are only asked
-  questions. Never tell them to change their rules, files or pages
+- Sessions of other projects (prick-lang and so on) may be talked to,
+  and are only asked about their state: they are never told to change
+  their rules, files or pages (the user, 2026-11-26: "You should only
+  query their current state"; 2026-11-27, taking back "Do not talk to
+  other sessions outside this project" of the same day: "Cross-project
+  communication is allowed. I wrongly thought that the high usage in
+  prick-lang was cause by the claus project"). The port of prick-lang to
+  the claus setup is not a matter of this project's sessions
 - Nothing in ~/prj/prick-lang is changed from this project: no file, no
   page, no store, no server started there (the user, 2026-11-26: "You
   should never change anything on prick-lang!!!"). It is read only

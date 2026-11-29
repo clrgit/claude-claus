@@ -287,3 +287,11 @@ minute. None of these scripts is in the repository
   each issue ... There should be only one"). A yes or no given to such a
   recommendation earlier is still shown. In `template/review.html`:
   `under` in `showMarks`
+- A question is asked in one place. Before a question or a suggestion is
+  written into a page, the session looks whether it is asked elsewhere:
+  in the same page, or in another page of the project. If it is, the text
+  links to that place and does not ask it again (the user, 2026-11-27:
+  "You should not repeat questions. Check if a question is asked elsewhere
+  and create a link if so <- general format rule"). That a suggestion
+  counts as a question here, and that other pages are looked at too, is
+  the session's reading
