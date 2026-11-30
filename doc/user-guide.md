@@ -217,7 +217,7 @@ The orange counts add up to the number on the Next link
   paragraphs, code in a monospaced block
 - Every paragraph of an answer can be commented in turn, by a click on it,
   so a conversation can go as deep as it needs
-- An answer of more than two paragraphs ends with a link "Comment on all N
+- An answer of more than one paragraph ends with a link "Comment on all N
   paragraphs", which opens one box for the whole answer, and a check mark
   that ticks all its paragraphs
 - When the text a comment sits on is rewritten and the comment is not moved
