@@ -967,7 +967,7 @@
     return w;
   }
 
-  // An answer of more than two paragraphs ends with a line for the answer as
+  // An answer of more than one paragraph ends with a line for the answer as
   // a whole: its link opens a comment on all the paragraphs, and its check
   // mark ticks them all
   function whole(id, into, by, count) {
@@ -1055,7 +1055,7 @@
       clickable(p, function () { create(key); });
       fill(dynamic[key], by[key] || [], by);
     });
-    if (paragraphs(id).length > 2) whole(id, into, by, paragraphs(id).length);
+    if (paragraphs(id).length > 1) whole(id, into, by, paragraphs(id).length);
   }
 
   // The comments on one item in time order. A closed comment is followed by

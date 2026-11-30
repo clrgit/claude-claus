@@ -295,3 +295,9 @@ minute. None of these scripts is in the repository
   and create a link if so <- general format rule"). That a suggestion
   counts as a question here, and that other pages are looked at too, is
   the session's reading
+- The link "Comment on all N paragraphs" and its check mark stand under
+  every answer of more than one paragraph (the user, 2026-11-29, passed on
+  by the session otherproject-main and confirmed here 2026-12-01: "the
+  comment-on-all should be added every time there is more than one
+  paragraph"). This replaces "more than two paragraphs" of the rule file.
+  In `template/review.html`: the call of `whole` in `answer`
