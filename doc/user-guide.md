@@ -24,11 +24,12 @@ it from the directory it is run in, so run it there. Every key is optional:
 | `channel` | `true` | The server tells a session in a terminal that comments wait; `false` turns it off, and the warning about development channels with it |
 | `server-turns` | `true` | The server runs a turn of a task's session when no terminal holds it; `false` turns it off |
 | `usage-log` | `false` | The server keeps the token counts of every task in `tasks/TASK/usage.json`, so they survive a deleted transcript. It holds for the project and is also set by the link "Token-use log" on the index page |
+| `stopped` | `false` | Under `tasks` only: the task is stopped, see "Stopping a task". Written by the links "stop" and "start" and by `claus task NAME --stop` |
 
 A value under `tasks` holds for that task alone and beats the project's.
 An option of `claus start` beats both (`--user-model M`, `--worker-model M`,
 `--context-limit N`, `--idle-hours H`, `--channel`, `--no-channel`);
-`server-turns` and `usage-log` have no option. An unknown key, or a `channel` that is not
+`server-turns`, `usage-log` and `stopped` have no option. An unknown key, or a `channel` that is not
 `true` or `false`, stops `claus start` with an error
 
 ```json
@@ -380,6 +381,21 @@ the sections of the page, and two parts without numbers
 - The list is read again every 15 seconds; in manual mode, and for the
   Session list as well, only on Sync
 
+### Stopping a task
+
+A task that is finished is stopped, so that it is no longer worked on:
+the server runs no turn of a stopped task, whatever waits on its pages.
+Its pages, its comments and its session stay as they are, and comments
+made on its pages wait until it is started
+
+- On the index page: the link "stop" or "start" at the right of the row
+- On a page of the task: the line "Task NAME: started, stop" above "Live,
+  Sync, Send" in the bottom left corner
+- `claus task NAME --stop` and `claus task NAME --start`
+
+A session of the task that runs in a terminal is not ended by a stop.
+`claus start NAME` in a terminal starts a stopped task and says so
+
 ### The index page
 
 http://localhost:8787/ lists the tasks of the project in a table, and
@@ -388,9 +404,11 @@ reloads itself every 15 seconds
 | Column | What it shows |
 | --- | --- |
 | Task | the name of the task and the first sentence of its description |
-| Session | the state of its Claude session (terminal, turn, idle, none, each explained in a mouse-over), a short session id, and "to be replaced" after a refresh |
+| Session | the state of its Claude session (terminal, turn, idle, none, stopped, each explained in a mouse-over), a short session id, and "to be replaced" after a refresh |
 | Context | how large the session has grown and when it last did something |
 | Pages | a link to each page, with labels such as "N waiting", "N held back" (comments kept back in manual mode), "refresh asked" and "manual" |
+| Last change | the date and time of the last change of the task: the newest of the files under `tasks/TASK/` and of the comments and answers on its pages; the mouse-over says which |
+| | the link "stop" or "start" of the task. The stopped tasks stand last, in grey |
 
 Under the table stand the pages that belong to no task, and links to the
 logs of the turns and of the usage

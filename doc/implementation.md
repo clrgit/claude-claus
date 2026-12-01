@@ -127,7 +127,8 @@ The map of claus for someone who will change it. What a reader sees is in
 
 | Path | What it gives |
 |---|---|
-| `/` or `/artifacts.html` | the index page, made by `index` at every request: a row per task with the state of its session, its context, its pages and their counts |
+| `/` or `/artifacts.html` | the index page, made by `index` at every request: a row per task with the state of its session, its context, its pages and their counts, its last change (`changed`) and the link that stops or starts it |
+| `GET, PUT /_task/TASK` | whether the task is stopped, `{task, stopped}`; PUT `{"stopped": bool}` writes it to `claus.json` (`claus_stats.set_setting`, `stopped`) |
 | `/NAME/` | the page, rendered by `claus_pages.render`, `?version=TIME` for an earlier one; `Last-Modified` from `claus_pages.mtime` |
 | `/_api/NAME`, `/_api/NAME/COLL[?since=V]`, `/_api/NAME/COLL/ID` | the store: page info, a collection, one document (GET, PUT, PATCH, DELETE) |
 | `/_session/NAME` | the Session and Activity of the page's task as JSON, from `claus_pages.session` |
@@ -168,7 +169,7 @@ There are three ways a session hears of it, all built on `watch` (or `turn_waiti
 
 - The channel: `claus start` gives the session an MCP server, `claus channel` (`channel`), which speaks JSON-RPC on stdin and stdout and sends a `notifications/claude/channel` notice when comments are ready, again every 120 s while they wait. It holds the task through `/_held`. Log: `.claus/channel.log`
 - `claus wait` (`wait`): blocks until comments are ready, prints them and holds the task for ten minutes
-- A turn of the server: `turn_loop` looks every 5 s at the tasks with pages (`turn_tasks`). When comments are ready (60 s still, at once in manual mode or for a refresh), the task is not held, turns are on (`turns_on`, `server-turns` of `claus.json`) and the comments have not been tried before (`.claus/turns-tried.json`), `turn_run` runs `claus start TASK --turn`, one turn at a time, and logs it to `.claus/turns.log`
+- A turn of the server: `turn_loop` looks every 5 s at the tasks with pages (`turn_tasks`). When comments are ready (60 s still, at once in manual mode or for a refresh), the task is not held, turns are on (`turns_on`, `server-turns` of `claus.json`), the task is not stopped (`claus_stats.stopped`) and the comments have not been tried before (`.claus/turns-tried.json`), `turn_run` runs `claus start TASK --turn`, one turn at a time, and logs it to `.claus/turns.log`
 
 An answer is written by `claus answer ID`: a PUT of `ID-rN` in `comments` with the text from stdin and the item and section of the comment, `asks` (default empty), `yesno` (which implies `asks`) and `waits`, the paragraph numbers that ask, that yes or no answers and that wait. Then the comment is PATCHed with `handled`. `claus waited` takes numbers out of `waits`, `claus move` gives a comment a new item and label. The page writes the user's ticks as `wings` on the answer and a yes or no as a comment with `choice`
 

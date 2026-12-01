@@ -260,7 +260,7 @@ def turn_loop(project, store, port):
                     if mine != last.get(name): last[name] = mine; since[name] = time.time()
                     ready |= {(name, i) for i in mine if i.startswith(REFRESH + ' ')}     # a refresh request: at once
                     if mine and (manual or time.time() - since[name] >= TURN_QUIET): ready |= {(name, i) for i in mine}
-                if not ready - tried or held.get(task, 0) > time.time() or not turns_on(project, task): continue
+                if not ready - tried or held.get(task, 0) > time.time() or not turns_on(project, task) or claus_stats.stopped(project, task): continue
                 if not turn_running.acquire(blocking=False): break
                 tried |= ready; tried_save(project, tried); turning[0] = task
                 threading.Thread(target=turn_run, args=(project, store, port, task, ready), daemon=True).start()
@@ -305,6 +305,8 @@ STATES = {
     'turn': ('part', 'The server is running a turn of the session without a terminal (claus start TASK --turn)'),
     'idle': ('idle', 'The task has a session in .claus/sessions.json that nobody holds: the server runs a turn of it when comments wait'),
     'none': ('miss', 'The task has no session in .claus/sessions.json: claus start TASK makes one'),
+    'stopped': ('idle', 'The task is stopped: the server runs no turn of it, whatever waits on its pages. Start it with the link at the right, '
+                'on one of its pages, or with claus task TASK --start'),
 }
 INDEX_STYLE = '''<style>
   .index-wrap { max-width: 1180px; margin: 0 auto; padding: 24px 16px 80px }
@@ -315,6 +317,10 @@ INDEX_STYLE = '''<style>
   td .pg .chip { margin-left: 6px }
   .foot { font-size: 12px; color: var(--muted) }
   .foot a { color: inherit }
+  tr.stopped td { color: var(--muted) }
+  tr.stopped td a { color: inherit }
+  td.when { white-space: nowrap; font-variant-numeric: tabular-nums }
+  td a.run { font: 600 11px var(--mono); text-transform: uppercase }
 </style>'''
 INDEX_SCRIPT = '''<script>
 setInterval(function () {
@@ -353,6 +359,28 @@ def context(project, sid):
         _ctx[f] = (key, c[-1] if c else None)
     return _ctx[f][1], time.time() - key[0]
 
+def changed(project, store, d):
+    # (time, what) of the last change of the task in the directory d: the newest of its files (not usage.json, which
+    # the server writes) and of the comments and answers on its pages in the store
+    best = (0, '')
+    for top, dirs, fs in os.walk(d):
+        for f in fs:
+            if f == 'usage.json' and top == d: continue
+            try: m = os.path.getmtime(os.path.join(top, f))
+            except OSError: continue
+            if m > best[0]: best = (m, os.path.relpath(os.path.join(top, f), project))
+    for pj in glob.glob(os.path.join(d, 'pages', '*', 'page.json')):
+        name = os.path.basename(os.path.dirname(pj))
+        try:
+            r = store.db.execute("select max(updated_at) from documents where artifact = ? and collection = 'comments'", (name,)).fetchone()[0]
+            m = calendar.timegm(time.strptime(r, '%Y-%m-%dT%H:%M:%SZ')) if r else 0
+        except Exception: m = 0
+        if m > best[0]: best = (m, 'a comment or an answer on the page ' + name)
+    return best
+
+RUN = ('<a class="run" href="#" title="%s" onclick="fetch(\'/_task/%s\',{method:\'PUT\',headers:{\'Content-Type\':\'application/json\'},'
+       'body:JSON.stringify({stopped:%s})}).then(function(){location.reload()});return false">%s</a>')
+
 def index(project, store):
     sessions = {}
     try:
@@ -363,7 +391,8 @@ def index(project, store):
     for readme in sorted(glob.glob(os.path.join(project, 'tasks', '*', 'README.md'))):
         d = os.path.dirname(readme); task = os.path.basename(d)
         rec = sessions.get(task) or {}; sid = rec.get('id') if isinstance(rec.get('id'), str) else None
-        state = 'turn' if turning[0] == task else 'terminal' if held.get(task, 0) > time.time() else 'idle' if sid else 'none'
+        off = claus_stats.stopped(project, task)
+        state = 'turn' if turning[0] == task else 'terminal' if held.get(task, 0) > time.time() else 'stopped' if off else 'idle' if sid else 'none'
         sess = chip(STATES[state][0], state, STATES[state][1])
         if sid: sess += '<span class="sid" title="The session id, %s">%s</span>' % (html.escape(sid), html.escape(sid[:8]))
         if sid and rec.get('replace'):
@@ -387,8 +416,17 @@ def index(project, store):
                 if manual: p += chip('idle', 'manual', 'The page is in manual mode: comments reach Claude and changes reach the page only at Sync or Send')
             except Exception as e: p += ' <span class="sub">store: %s</span>' % html.escape(repr(e))
             pgs.append('<span class="pg">%s</span>' % p)
-        rows.append('<tr><td>%s<span class="sub">%s</span></td><td>%s</td><td class="n">%s</td><td>%s</td></tr>' % (
-            html.escape(task), re.sub(r'`([^`]+)`', r'<code>\1</code>', html.escape(first_sentence(readme))), sess, ctx, ''.join(pgs)))
+        if off and state != 'stopped': sess += ' ' + chip('idle', 'stopped', STATES['stopped'][1])
+        at, what = changed(project, store, d)
+        when = '<span title="%s ago: %s">%s</span>' % (html.escape(ago(time.time() - at)), html.escape(what),
+                                                         time.strftime('%Y-%m-%d %H:%M', time.localtime(at))) if at else ''
+        run = RUN % (('Start the task: the server runs turns of it again when comments wait', task, 'false', 'start') if off else
+                     ('Stop the task: the server runs no turn of it until it is started again. A session of it in a terminal is left as it is',
+                      task, 'true', 'stop'))
+        rows.append((off, '<tr%s><td>%s<span class="sub">%s</span></td><td>%s</td><td class="n">%s</td><td>%s</td><td class="when">%s</td><td>%s</td></tr>' % (
+            ' class="stopped"' if off else '', html.escape(task), re.sub(r'`([^`]+)`', r'<code>\1</code>', html.escape(first_sentence(readme))),
+            sess, ctx, ''.join(pgs), when, run)))
+    rows = [r for off, r in sorted(rows, key=lambda r: r[0])]         # the stopped tasks last, each group by name
     foot = claus_stats.index_part(project)            # the summary of the usage and the outstanding commits
     art = os.path.join(project, 'artifacts')
     other = sorted(n for n in (os.listdir(art) if os.path.isdir(art) else []) if os.path.isfile(os.path.join(art, n, 'index.html')))
@@ -400,7 +438,7 @@ def index(project, store):
     style = ref[ref.index('<style>'):ref.index('</style>') + 8]
     return ('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
             '<title>%s tasks</title>\n%s\n%s\n</head><body>\n<div class="index-wrap"><main>\n<div class="eyebrow">%s</div>\n<h1>Tasks</h1>\n'
-            '<div id="live">\n<div class="tw"><table>\n<tr><th>Task</th><th>Session</th><th>Context</th><th>Pages</th></tr>\n%s\n</table></div>\n%s\n</div>\n'
+            '<div id="live">\n<div class="tw"><table>\n<tr><th>Task</th><th>Session</th><th>Context</th><th>Pages</th><th>Last change</th><th></th></tr>\n%s\n</table></div>\n%s\n</div>\n'
             '</main></div>\n%s\n</body></html>\n' % (html.escape(os.path.basename(project)), style, INDEX_STYLE, html.escape(os.path.basename(project)),
                                                     '\n'.join(rows), foot, INDEX_SCRIPT))
 
@@ -460,6 +498,16 @@ def handler(project, store):
                 data = self.body()
                 if not isinstance(data, dict) or not isinstance(data.get('value'), bool): return self.err(400, 'bad_request')
                 return self.send(200, {'usage-log': claus_stats.set_setting(project, data['value'])})
+            if parts[:1] == ['_task'] and len(parts) == 2 and method in ('GET', 'PUT'):
+                # a task stopped or started (claus.json, "stopped" of the task), from the index page and the pages of the task
+                task = parts[1]
+                if not NAME.match(task) or task.startswith('.') or not os.path.isfile(os.path.join(project, 'tasks', task, 'README.md')):
+                    return self.err(404, 'not_found')
+                if method == 'PUT':
+                    data = self.body()
+                    if not isinstance(data, dict) or not isinstance(data.get('stopped'), bool): return self.err(400, 'bad_request')
+                    claus_stats.set_setting(project, data['stopped'], 'stopped', task)
+                return self.send(200, {'task': task, 'stopped': claus_stats.stopped(project, task)})
             if method != 'GET': return self.err(405, 'bad_request')
             if parts[:1] == ['_session'] and len(parts) == 2 and claus_pages.source(project, parts[1]):
                 return self.send(200, claus_pages.session(project, parts[1]))

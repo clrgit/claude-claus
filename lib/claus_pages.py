@@ -129,6 +129,9 @@ def render(project, name, renumber=False, version=None):
                 '  <a href="#claude-activity"><span>·</span>Activity</a>']
         claude = open(claus_paths.template('claude-section.html'), encoding='utf-8').read().replace('@NAME@', json.dumps(name))
         vs = versions(top)
+        import claus_stats                          # here: claus_stats imports this module
+        task = os.path.basename(os.path.dirname(os.path.dirname(top)))
+        scripts = '<script>window.CLAUS_TASK = %s;</script>\n' % json.dumps({'name': task, 'stopped': claus_stats.stopped(project, task)}) + scripts
         if vs: scripts = '<script>window.CLAUS_REFRESHED = %s;</script>\n' % json.dumps(stamp(vs[0])[:16]) + scripts
         if vs: claude += '<div class="versions">Earlier versions: %s</div>\n' % ', '.join(
             '<a href="?version=%s" title="The page as it was before it was regenerated, with its conversations, read only">%s</a>' % (v, stamp(v)[:16]) for v in vs)

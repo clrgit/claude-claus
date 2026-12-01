@@ -138,15 +138,33 @@ def setting(project, key='usage-log'):
     try: return json.load(open(os.path.join(project, 'claus.json'), encoding='utf-8')).get(key) is True
     except (OSError, ValueError, AttributeError): return False
 
-def set_setting(project, value, key='usage-log'):
+def set_setting(project, value, key='usage-log', task=None):
+    # task: the value of the task, under "tasks" (a false "stopped" is taken out, and an empty task with it)
     f = os.path.join(project, 'claus.json')
     try: conf = json.load(open(f, encoding='utf-8'))
     except (OSError, ValueError): conf = {}
     if not isinstance(conf, dict): conf = {}
-    conf[key] = bool(value)
+    if task is None: conf[key] = bool(value)
+    else:
+        tasks = conf.get('tasks') if isinstance(conf.get('tasks'), dict) else {}
+        t = tasks.get(task) if isinstance(tasks.get(task), dict) else {}
+        if value or key != 'stopped': t[key] = bool(value)
+        else: t.pop(key, None)
+        if t: tasks[task] = t
+        else: tasks.pop(task, None)
+        if tasks: conf['tasks'] = tasks
+        else: conf.pop('tasks', None)
+        if not conf and not os.path.exists(f): return bool(value)
     with open(f + '.tmp', 'w', encoding='utf-8') as o: json.dump(conf, o, indent=1); o.write('\n')
     os.replace(f + '.tmp', f)
-    return conf[key]
+    return bool(value)
+
+def stopped(project, task):
+    # a stopped task ("stopped": true under tasks.TASK in claus.json): the server runs no turn of it
+    try: conf = json.load(open(os.path.join(project, 'claus.json'), encoding='utf-8'))
+    except (OSError, ValueError): return False
+    try: return conf['tasks'][task]['stopped'] is True
+    except (KeyError, TypeError): return False
 
 def refresh(project, task, sids):
     # the record of the task (tasks/TASK/usage.json) with the counts of the transcripts that are there; written
