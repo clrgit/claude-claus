@@ -269,6 +269,10 @@ out
   - `server.pid`, `server.log`: the process of the server started by
     `start`, and its output
   - `store.db`: the store, an SQLite file
+  - `seen.json`: the entries of the other tasks' conversations that each
+    task has seen. It and `store.db` are the two files to keep in git when
+    the project is used on several machines, see
+    [user-guide.md](user-guide.md#working-on-several-machines)
   - `sessions.json`: the session of each task, and the mark of one to be
     replaced
   - `sessions.log`: a line per replaced session, with its last context

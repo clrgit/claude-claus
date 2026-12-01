@@ -83,7 +83,7 @@ session did
 ```
 my-project/
   claus.json                  optional settings
-  .claus/                     the store, session ids, port and logs; keep it out of git
+  .claus/                     the store, session ids, port and logs; out of git, or only store.db and seen.json in it
   tasks/
     README.md                 the list of tasks
     main/

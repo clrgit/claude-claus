@@ -69,8 +69,32 @@ files belong in git: they are all that a new session of the task starts from
 comments (`store.db`), the port, the session id of each task
 (`sessions.json`), the pid and log of the server, the configuration of the
 channel and the logs of turns, replaced sessions and usage. It is made by the
-first `claus start` or `claus serve`. claus does not touch `.gitignore`: add
-the line `.claus/` to it yourself
+first `claus start` or `claus serve`. claus does not touch `.gitignore`: to
+keep the project on one machine, add the line `.claus/` to it yourself
+
+### Working on several machines
+
+The task files and `claus.json` are in git and follow the repository. Of
+`.claus/` two files are worth moving: `store.db`, the comments and answers
+of the pages, and `seen.json`, what each task has read of the other tasks'
+conversations. The rest belongs to the machine. Ignore it and keep the two:
+
+```
+.claus/*
+!.claus/store.db
+!.claus/seen.json
+```
+
+- Commit and push before you leave a machine, and pull before `claus start`
+  on the next. `store.db` changes with every comment and every turn
+- `store.db` is a binary file that git can't merge. When both machines
+  changed it, choose one side: `git checkout --ours .claus/store.db` or
+  `--theirs`
+- The sessions do not move: `sessions.json` names transcripts under
+  `~/.claude/projects/` of the machine. On another machine a task starts a
+  new session from its task files, and the section "Claude" of a page and
+  the links under "Earlier sessions" are empty for the sessions that ran
+  elsewhere
 
 ### The session without a terminal
 
