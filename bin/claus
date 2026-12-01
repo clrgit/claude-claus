@@ -668,8 +668,8 @@ def start(a):
             cmd += ['--mcp-config', mcp, '--dangerously-load-development-channels', 'server:claus']
         # the directory of the command goes first in PATH only when PATH does not have it: the installed command is
         # in /usr/bin, and /usr/bin in front put the system ruby (python, ...) before the user's own (rvm, pyenv)
-        path = os.environ.get('PATH', ''); here = os.path.dirname(command)
-        if here not in path.split(os.pathsep): path = here + os.pathsep + path if path else here
+        path = os.environ.get('PATH', ''); bindir = os.path.dirname(command)
+        if bindir not in path.split(os.pathsep): path = bindir + os.pathsep + path if path else bindir
         env = dict(os.environ, CLAUS_TASK=task, CLAUS_URL=url, CLAUS_STORE=url + '/_api', PATH=path)
         if turn:                                        # a server started from a Claude session must not pass that session on
             for k in list(env):
