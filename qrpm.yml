@@ -25,7 +25,7 @@ description: |
 home: /usr/share/claus
 
 # The version stands here because the release tool reads and raises it here
-version: 0.2.0
+version: 0.3.0
 release: 1
 
 license: BSD
