@@ -301,3 +301,15 @@ minute. None of these scripts is in the repository
   comment-on-all should be added every time there is more than one
   paragraph"). This replaces "more than two paragraphs" of the rule file.
   In `template/review.html`: the call of `whole` in `answer`
+- The task of a page is started and stopped by two icons on the line of
+  the title, after the refresh mark: a start mark (triangle) and a stop
+  mark (square), each with a mouse-over that names the task and says what
+  the state is or what a click does (the user, 2026-12-01: 'The "Task
+  followup: started, stop" should be icons (with mouse-over help) at the
+  same line as the main page header'). The mark of the state the task is
+  in is filled (green for started, the colour of `--part` for stopped) and
+  does nothing; a click on the other one writes the state (PUT
+  /_task/NAME). There is no line for it in the bottom left corner. A page
+  of an earlier version (`?version=`) has no such marks. That it is two
+  marks and not one that changes, and their colours, is the session's
+  reading. In `template/review.html`: `.cm-task`, `showTask`

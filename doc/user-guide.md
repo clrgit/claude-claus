@@ -389,8 +389,10 @@ Its pages, its comments and its session stay as they are, and comments
 made on its pages wait until it is started
 
 - On the index page: the link "stop" or "start" at the right of the row
-- On a page of the task: the line "Task NAME: started, stop" above "Live,
-  Sync, Send" in the bottom left corner
+- On a page of the task: the start mark and the stop mark beside the
+  title, after the refresh mark. The mark of the state the task is in is
+  filled, a click on the other one changes it, and the mouse-over of each
+  says what it is
 - `claus task NAME --stop` and `claus task NAME --start`
 
 A session of the task that runs in a terminal is not ended by a stop.
