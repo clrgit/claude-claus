@@ -35,6 +35,12 @@
 #                               (project or task, no option) turns it off. Log: .claus/turns.log,
 #                               also GET /_turns
 #   claus task NAME             make tasks/NAME/ with README.md and conversation.md
+#   claus task NAME --stop | --start
+#                               stop a task: the server runs no turn of it until it is started,
+#                               and the index page lists it last ("stopped": true of the task in
+#                               claus.json). Also by the links on the index page and at the
+#                               bottom left of the pages of the task. claus start NAME in a
+#                               terminal starts a stopped task
 #   claus page NAME [--task T] [--title TEXT]
 #                               make the page tasks/T/pages/NAME/
 #   claus comments [--all] [--every] [--verbose]
@@ -557,9 +563,9 @@ def stop_all(project, server_only=False):
     return said
 
 DEFAULTS = {'user-model': 'fable', 'worker-model': 'opus', 'context-limit': 150000, 'idle-hours': 12, 'channel': True,
-            'server-turns': True, 'usage-log': False}
+            'server-turns': True, 'usage-log': False, 'stopped': False}
 FLAGS = ('channel',)                                              # settings that are --KEY / --no-KEY, not --KEY VALUE
-CONF_ONLY = ('server-turns', 'usage-log')                                     # settings of claus.json only, read by the server, no option
+CONF_ONLY = ('server-turns', 'usage-log', 'stopped')                                     # settings of claus.json only, read by the server, no option
 
 def settings(project, task, a):
     # option of claus start > the task's value in claus.json > the project's value there > default
@@ -597,6 +603,11 @@ def start(a):
     turn = '--turn' in a                            # one turn without a terminal, run by the server: no server start, no channel
     if turn: s['channel'] = False
     p = int(a[a.index('--port') + 1]) if turn and '--port' in a else port(project, choose=not dry)
+    if s['stopped'] is True and turn: sys.exit('claus: the task %s is stopped (claus task %s --start)' % (task, task))
+    if s['stopped'] is True and not dry:            # a session started in a terminal starts the task
+        import claus_stats
+        claus_stats.set_setting(project, False, 'stopped', task)
+        print('claus: the task %s was stopped and is started' % task)
     if not dry: task_dir(project, task)
     if not dry and not turn:
         stop(project)                               # the server is started anew, with the code as it is
@@ -779,7 +790,14 @@ def main(a):
         return claus_server.serve(os.getcwd(), opt('--bind', '127.0.0.1'), p)
     if cmd == 'stop': return print('\n'.join(stop_all(root(), '--server' in a)))
     if cmd == 'url': return print('http://localhost:%d/' % port(root()))
-    if cmd == 'task': return print(task_dir(root(), a[0]))
+    if cmd == 'task':
+        if '--stop' in a or '--start' in a:
+            import claus_stats
+            names = [x for x in a if not x.startswith('--')]
+            if len(names) != 1 or not os.path.isfile(os.path.join(root(), 'tasks', names[0], 'README.md')): sys.exit('claus: task --stop | --start: name one task that exists')
+            claus_stats.set_setting(root(), '--stop' in a, 'stopped', names[0])
+            return print('claus: the task %s is %s' % (names[0], 'stopped: the server runs no turn of it' if '--stop' in a else 'started'))
+        return print(task_dir(root(), a[0]))
     if cmd == 'page':
         opt = lambda k, d: a[a.index(k) + 1] if k in a else d
         name = a[0]; task = opt('--task', os.environ.get('CLAUS_TASK', 'main')); title = opt('--title', name)

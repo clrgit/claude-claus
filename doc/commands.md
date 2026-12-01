@@ -63,7 +63,7 @@ the server runs no turn of the task
   configuration and the `claude` command it would run
 
 An option beats the value of the task in `claus.json`, which beats the
-value of the project. `server-turns` and `usage-log` have no option. When the
+value of the project. `server-turns`, `usage-log` and `stopped` have no option. When the
 port is held by something that is not the server of the project, `start`
 takes the next free one, says so and writes it to `.claus/port`
 
@@ -107,6 +107,16 @@ claus task NAME
 Makes `tasks/NAME/` with `README.md`, `conversation.md` and `pages/`, adds
 a row to `tasks/README.md`, prints the directory. Leaves existing files
 alone
+
+```
+claus task NAME --stop | --start
+```
+
+Stops or starts a task that exists: writes `"stopped": true` of the task
+to `claus.json`, or takes it out. The server runs no turn of a stopped
+task, and `claus start NAME --turn` exits with an error; `claus start
+NAME` in a terminal starts it. The same is done by the links on the index
+page and on the pages of the task
 
 #### page
 
@@ -251,7 +261,8 @@ out
 - `claus.json`: the settings of the project, read by `start` and the
   server: `user-model`, `worker-model`, `context-limit`, `idle-hours`,
   `channel`, `server-turns`, `usage-log` (written by the server when the
-  link on the index page is used), and `tasks` with the same keys per task. An
+  link on the index page is used), and `tasks` with the same keys per task and
+  `stopped` (written by `claus task NAME --stop` and the stop links). An
   unknown key makes `start` exit
 - `.claus/`: what the command and the server keep for the project
   - `port`: the port of the server

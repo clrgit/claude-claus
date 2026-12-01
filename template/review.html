@@ -205,6 +205,9 @@
   nav#sync-bar a.on { font-weight: 700 }
   nav#sync-bar .n { font: 12px var(--mono); color: var(--muted) }
   nav#sync-bar .n.wait { color: var(--part); font-weight: 600 }
+  nav#sync-bar .task { display: block; margin: 0 0 3px; overflow: hidden; text-overflow: ellipsis }
+  nav#sync-bar .task b { color: var(--ink) }
+  nav#sync-bar .task.stopped b { color: var(--part) }
   nav#sync-bar .n .ar { font: 700 17px/1 var(--sans); vertical-align: -1px; margin-right: 1px }
 </style>
 
@@ -443,6 +446,32 @@
   bn.onclick = function (ev) { ev.preventDefault(); release('manual'); };
   document.body.appendChild(bar);
   place(); window.addEventListener('resize', place);
+
+  // The task of the page above the selector: "Task NAME: started, stop" or
+  // "Task NAME: stopped, start". The server runs no turn of a stopped task,
+  // so comments made here wait until it is started. The link writes the
+  // setting "stopped" of the task (PUT /_task/NAME), as the index page does
+  var task = window.CLAUS_TASK;
+  if (task && !window.CLAUS_VERSION) {
+    var tl = document.createElement('span'), ts = document.createElement('b'), ta = document.createElement('a');
+    tl.appendChild(document.createTextNode('Task ' + task.name + ': ')); tl.appendChild(ts);
+    tl.appendChild(document.createTextNode(', ')); tl.appendChild(ta); ta.href = '#';
+    var showTask = function () {
+      tl.className = task.stopped ? 'task stopped' : 'task';
+      ts.textContent = task.stopped ? 'stopped' : 'started'; ta.textContent = task.stopped ? 'start' : 'stop';
+      tl.title = task.stopped ? 'The task is stopped: the server runs no turn of it, and your comments wait until it is started'
+                              : 'The task is started: the server runs a turn of its session when comments wait and no session in a terminal holds it';
+      ta.title = task.stopped ? 'Start the task ' + task.name : 'Stop the task ' + task.name + ': the server runs no turn of it until it is started again';
+    };
+    ta.onclick = function (ev) {
+      ev.preventDefault();
+      fetch('/_task/' + encodeURIComponent(task.name), {method: 'PUT', headers: {'Content-Type': 'application/json'},
+                                                         body: JSON.stringify({stopped: !task.stopped})})
+        .then(function (r) { return r.ok ? r.json() : null; }).then(function (d) { if (d) { task.stopped = d.stopped; showTask(); } })
+        .catch(function () {});
+    };
+    showTask(); bar.insertBefore(tl, bar.firstChild);
+  }
 
   // The refresh mark right of the title: a request to the session to
   // regenerate the page from scratch as a decision brief. A click syncs first,
