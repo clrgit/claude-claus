@@ -38,9 +38,9 @@
 #   claus task NAME --stop | --start
 #                               stop a task: the server runs no turn of it until it is started,
 #                               and the index page lists it last ("stopped": true of the task in
-#                               claus.json). Also by the links on the index page and at the
-#                               bottom left of the pages of the task. claus start NAME in a
-#                               terminal starts a stopped task
+#                               claus.json). Also by the links on the index page and the marks
+#                               beside the title of the pages of the task. claus start NAME in
+#                               a terminal starts a stopped task
 #   claus page NAME [--task T] [--title TEXT]
 #                               make the page tasks/T/pages/NAME/
 #   claus comments [--all] [--every] [--verbose]
@@ -666,8 +666,11 @@ def start(a):
                                              'env': {'CLAUS_STORE': url + '/_api', 'CLAUS_TASK': task}}}}
             if not dry: json.dump(conf, open(mcp, 'w'), indent=1)
             cmd += ['--mcp-config', mcp, '--dangerously-load-development-channels', 'server:claus']
-        env = dict(os.environ, CLAUS_TASK=task, CLAUS_URL=url, CLAUS_STORE=url + '/_api',
-                   PATH=os.path.dirname(command) + os.pathsep + os.environ.get('PATH', ''))
+        # the directory of the command goes first in PATH only when PATH does not have it: the installed command is
+        # in /usr/bin, and /usr/bin in front put the system ruby (python, ...) before the user's own (rvm, pyenv)
+        path = os.environ.get('PATH', ''); here = os.path.dirname(command)
+        if here not in path.split(os.pathsep): path = here + os.pathsep + path if path else here
+        env = dict(os.environ, CLAUS_TASK=task, CLAUS_URL=url, CLAUS_STORE=url + '/_api', PATH=path)
         if turn:                                        # a server started from a Claude session must not pass that session on
             for k in list(env):
                 if k in ('CLAUDECODE', 'CLAUDE_PID', 'CLAUDE_EFFORT') or k.startswith(('CLAUDE_CODE_CHILD', 'CLAUDE_CODE_MESSAGING',

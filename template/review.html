@@ -164,6 +164,15 @@
   /* the time of the last refresh, right of the mark: drawn from data-when by CSS, so it is not in the text of the h1 that comments hash on */
   h1 > .cm-refreshed { font-size: 13px; font-weight: 400; color: var(--muted); margin-left: 6px; vertical-align: 6px; cursor: default; white-space: nowrap }
   h1 > .cm-refreshed::after { content: attr(data-when) }
+  /* the task of the page beside the title: a start and a stop mark; the one of the state the task is in is filled,
+     the other one is the click that changes it */
+  h1 > .cm-task { width: 32px; height: 32px; margin-left: 2px; vertical-align: 2px; background: transparent; color: var(--muted) }
+  h1 > .cm-task.first { margin-left: 14px }
+  h1 > .cm-task svg { width: 18px; height: 18px; fill: none }
+  h1 > .cm-task.is { cursor: default }
+  h1 > .cm-task.is svg { fill: currentColor }
+  h1 > .cm-task.is.go { color: var(--ok, #2e7d32) }
+  h1 > .cm-task.is.halt { color: var(--part) }
   /* the earlier versions of a regenerated page, at its bottom, and the line on top of such a version */
   .versions, .version-note { font-size: 13px; color: var(--muted); margin: 28px 0 8px }
   .version-note { margin: 0 0 6px }
@@ -205,9 +214,6 @@
   nav#sync-bar a.on { font-weight: 700 }
   nav#sync-bar .n { font: 12px var(--mono); color: var(--muted) }
   nav#sync-bar .n.wait { color: var(--part); font-weight: 600 }
-  nav#sync-bar .task { display: block; margin: 0 0 3px; overflow: hidden; text-overflow: ellipsis }
-  nav#sync-bar .task b { color: var(--ink) }
-  nav#sync-bar .task.stopped b { color: var(--part) }
   nav#sync-bar .n .ar { font: 700 17px/1 var(--sans); vertical-align: -1px; margin-right: 1px }
 </style>
 
@@ -447,32 +453,6 @@
   document.body.appendChild(bar);
   place(); window.addEventListener('resize', place);
 
-  // The task of the page above the selector: "Task NAME: started, stop" or
-  // "Task NAME: stopped, start". The server runs no turn of a stopped task,
-  // so comments made here wait until it is started. The link writes the
-  // setting "stopped" of the task (PUT /_task/NAME), as the index page does
-  var task = window.CLAUS_TASK;
-  if (task && !window.CLAUS_VERSION) {
-    var tl = document.createElement('span'), ts = document.createElement('b'), ta = document.createElement('a');
-    tl.appendChild(document.createTextNode('Task ' + task.name + ': ')); tl.appendChild(ts);
-    tl.appendChild(document.createTextNode(', ')); tl.appendChild(ta); ta.href = '#';
-    var showTask = function () {
-      tl.className = task.stopped ? 'task stopped' : 'task';
-      ts.textContent = task.stopped ? 'stopped' : 'started'; ta.textContent = task.stopped ? 'start' : 'stop';
-      tl.title = task.stopped ? 'The task is stopped: the server runs no turn of it, and your comments wait until it is started'
-                              : 'The task is started: the server runs a turn of its session when comments wait and no session in a terminal holds it';
-      ta.title = task.stopped ? 'Start the task ' + task.name : 'Stop the task ' + task.name + ': the server runs no turn of it until it is started again';
-    };
-    ta.onclick = function (ev) {
-      ev.preventDefault();
-      fetch('/_task/' + encodeURIComponent(task.name), {method: 'PUT', headers: {'Content-Type': 'application/json'},
-                                                         body: JSON.stringify({stopped: !task.stopped})})
-        .then(function (r) { return r.ok ? r.json() : null; }).then(function (d) { if (d) { task.stopped = d.stopped; showTask(); } })
-        .catch(function () {});
-    };
-    showTask(); bar.insertBefore(tl, bar.firstChild);
-  }
-
   // The refresh mark right of the title: a request to the session to
   // regenerate the page from scratch as a decision brief. A click syncs first,
   // as Sync does in manual mode, and then writes the document `refresh` of the
@@ -502,6 +482,37 @@
       rd.title = 'The time of the last regeneration of the page; the earlier versions are linked at the bottom';
       rd.addEventListener('click', function (ev) { ev.stopPropagation(); });   // not commentable
       h1.appendChild(rd);
+    }
+    // The task of the page: a start mark and a stop mark after the refresh mark. The mark of the state the task is
+    // in is filled; a click on the other one changes it. The server runs no turn of a stopped task, so comments
+    // made here wait until it is started. The click writes the setting "stopped" of the task (PUT /_task/NAME), as
+    // the index page does
+    var task = window.CLAUS_TASK;
+    if (task && !window.CLAUS_VERSION) {
+      var mk = function (path, stop) {
+        var b = document.createElement('button'); b.type = 'button';
+        b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round">' + path + '</svg>';
+        b.addEventListener('click', function (ev) {
+          ev.preventDefault(); ev.stopPropagation();   // not a comment on the title
+          if (task.stopped === stop) return;
+          fetch('/_task/' + encodeURIComponent(task.name), {method: 'PUT', headers: {'Content-Type': 'application/json'},
+                                                             body: JSON.stringify({stopped: stop})})
+            .then(function (r) { return r.ok ? r.json() : null; }).then(function (d) { if (d) { task.stopped = d.stopped; showTask(); } })
+            .catch(function () {});
+        });
+        h1.appendChild(b);
+        return b;
+      };
+      var tg = mk('<path d="M8 5.5v13l10.5-6.5z"/>', false), th = mk('<rect x="6.5" y="6.5" width="11" height="11" rx="1"/>', true);
+      var showTask = function () {
+        tg.className = 'cm-wing cm-task first go' + (task.stopped ? '' : ' is'); th.className = 'cm-wing cm-task halt' + (task.stopped ? ' is' : '');
+        tg.title = task.stopped ? 'Start the task ' + task.name + ': the server runs turns of it again when comments wait'
+                                : 'The task ' + task.name + ' is started: the server runs a turn of its session when comments wait and no session in a terminal holds it';
+        th.title = task.stopped ? 'The task ' + task.name + ' is stopped: the server runs no turn of it, and your comments wait until it is started'
+                                : 'Stop the task ' + task.name + ': the server runs no turn of it until it is started again';
+        tg.setAttribute('aria-label', tg.title); th.setAttribute('aria-label', th.title);
+      };
+      showTask();
     }
     paint();
     rf.addEventListener('click', function (ev) {
