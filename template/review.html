@@ -145,6 +145,11 @@
   .cm-ans.all .cm-all:hover { text-decoration-style: solid }
   .cm-answer.code { font: 13.5px/1.45 var(--mono); white-space: pre; background: var(--code-bg); padding: 10px 12px;
                     border-radius: 6px; overflow-x: auto; max-width: none }
+  /* a link in a paragraph of an answer: an arrow right of the paragraph, one per link, outside the clickable text */
+  main a.cm-link, main a.cm-link[href] { color: var(--accent); text-decoration: none }
+  .cm-link { flex: none; width: 24px; height: 24px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+             color: var(--accent); text-decoration: none; border: 1.5px solid transparent }
+  .cm-link:hover, .cm-link:focus-visible { border-color: var(--accent) }
   .cm-wing { flex: none; width: 24px; height: 24px; border-radius: 50%; border: 1.5px solid var(--line); background: var(--paper);
              color: var(--line); cursor: pointer; padding: 0; display: inline-flex; align-items: center; justify-content: center;
              transition: background .15s, border-color .15s, color .15s, transform .1s }
@@ -1032,6 +1037,33 @@
     fill(dynamic[key], by[key] || [], by);
   }
 
+  // The links in the text of a paragraph of an answer: [text](url) and bare
+  // http(s) addresses, in order, each once. Other schemes are left out
+  function links(text) {
+    var out = [], seen = {}, m, re = /\[([^\]]+)\]\(([^)\s]+)\)|\bhttps?:\/\/[^\s<>"'`\[\]]+/g;
+    while ((m = re.exec(text))) {
+      var u = m[2] || m[0].replace(/[.,;:!?)]+$/, ''), scheme = u.split(/[\/?#]/)[0];
+      if (m[2] && /:/.test(scheme) && !/^https?:$/i.test(scheme)) continue;
+      if (seen[u]) continue;
+      seen[u] = 1; out.push({ text: m[1] || u, url: u });
+    }
+    return out;
+  }
+  // An arrow to the target of a link. A target in this page (#id, or this
+  // page's address with #id) jumps within the page; another opens in a new tab
+  function linkMark(l) {
+    var a = el('a', 'cm-link'), u;
+    try { u = new URL(l.url, location.href); } catch (e) { return null; }
+    var here = u.origin === location.origin && u.pathname === location.pathname && u.hash;
+    if (here) { a.href = u.hash; a.title = 'Go to ' + l.text + ' in this page'; }
+    else { a.href = u.href; a.target = '_blank'; a.rel = 'noopener'; a.title = 'Open ' + l.text + (l.text !== l.url ? ' (' + l.url + ')' : ''); }
+    a.setAttribute('aria-label', a.title);
+    // an arrow down to a line within the page, an arrow out of a box to another page
+    a.innerHTML = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="' +
+      (here ? 'M8 2v8.5M4.5 7L8 10.5 11.5 7M3 13.5h10' : 'M6.5 3.5H3.5v9h9v-3M9 2.5h4.5V7M13.5 2.5L7.5 8.5') + '"/></svg>';
+    return a;
+  }
+
   // An answer is laid out as its paragraphs, each with a check mark to the
   // right of it. A click on a paragraph opens a comment on it
   function answer(id, into, by) {
@@ -1076,6 +1108,7 @@
         no.onclick = function () { choose(key, 'no'); };
       }
       row.appendChild(p);
+      links(text).forEach(function (l) { var a = linkMark(l); if (a) row.appendChild(a); });
       row.appendChild(w);
       if (no) row.appendChild(no);
       // The first paragraph of an answer of several has a second check mark,

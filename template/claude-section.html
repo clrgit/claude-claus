@@ -72,6 +72,10 @@ comment on that paragraph <span id="said-count"></span></div>
       var scheme = u.split(/[\/?#]/)[0];
       return /:/.test(scheme) && !/^https?:$/i.test(scheme) ? m : hold('<a href="' + u + '">') + t + hold('</a>');
     });
+    // a bare http(s) address is a link too (not one inside [text](url): those are held already)
+    s = s.replace(/(^|[^\w"=\/\u0000])(https?:\/\/[^\s<>"\u0000\[\]]+?)(?=[.,;:!?)]*(?:\s|$|\u0000))/g, function (m, a, u) {
+      return a + hold('<a href="' + u + '">') + u + hold('</a>');
+    });
     s = s.replace(/\*\*(?=\S)([\s\S]+?)(\S)\*\*/g, '<b>$1$2</b>').replace(/\*\*(\S)\*\*/g, '<b>$1</b>');
     s = s.replace(/(^|[^\w*])\*(?=[^\s*])([^*]*?[^\s*])?\*(?![\w*])/g, function (m, a, t) { return a + '<i>' + (t || '') + '</i>'; });
     s = s.replace(/(^|[^\w*])\*([^\s*])\*(?![\w*])/g, '$1<i>$2</i>');

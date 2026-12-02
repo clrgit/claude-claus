@@ -313,3 +313,16 @@ minute. None of these scripts is in the repository
   of an earlier version (`?version=`) has no such marks. That it is two
   marks and not one that changes, and their colours, is the session's
   reading. In `template/review.html`: `.cm-task`, `showTask`
+- A paragraph of an answer that holds a link has, right of it and outside
+  its text, an arrow per link that goes to the target: `[text](url)` and
+  bare http(s) addresses, each address once, other schemes left out. A
+  target in the same page (`#id`, or the address of the page with `#id`)
+  jumps within the page and has an arrow down to a line; another opens in
+  a new tab and has an arrow out of a box. The text of the paragraph is
+  shown as written. In the Claude section a bare address is a link in the
+  text, like `[text](url)` there (the user, 2026-12-02, passed on by the
+  session otherproject-usersync: "If the clicking conflicts with the paragraph
+  clikcing then put an clickable icon to the right of the paragraph that
+  points to the link target", and "I suggest an out-of-paragraph link
+  instead"). In `template/review.html`: `links`, `linkMark`, `.cm-link`;
+  in `template/claude-section.html`: `inline`
