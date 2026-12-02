@@ -297,7 +297,7 @@ minute. None of these scripts is in the repository
   the session's reading
 - The link "Comment on all N paragraphs" and its check mark stand under
   every answer of more than one paragraph (the user, 2026-11-29, passed on
-  by the session otherproject-main and confirmed here 2026-12-01: "the
+  by a session of another project and confirmed here 2026-12-01: "the
   comment-on-all should be added every time there is more than one
   paragraph"). This replaces "more than two paragraphs" of the rule file.
   In `template/review.html`: the call of `whole` in `answer`
@@ -320,8 +320,8 @@ minute. None of these scripts is in the repository
   jumps within the page and has an arrow down to a line; another opens in
   a new tab and has an arrow out of a box. The text of the paragraph is
   shown as written. In the Claude section a bare address is a link in the
-  text, like `[text](url)` there (the user, 2026-12-02, passed on by the
-  session otherproject-usersync: "If the clicking conflicts with the paragraph
+  text, like `[text](url)` there (the user, 2026-12-02, passed on by a
+  session of another project: "If the clicking conflicts with the paragraph
   clikcing then put an clickable icon to the right of the paragraph that
   points to the link target", and "I suggest an out-of-paragraph link
   instead"). In `template/review.html`: `links`, `linkMark`, `.cm-link`;

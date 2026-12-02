@@ -4,3 +4,4 @@ __pycache__/
 artifacts/*/
 !artifacts/styles/
 *.rpm
+tasks/
