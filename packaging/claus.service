@@ -1,0 +1,28 @@
+# claus as a user service, installed by the claude-claus rpm in /usr/lib/systemd/user.
+# Enabled for every user at install (systemctl --global enable): it starts at login.
+# Start it now:      systemctl --user start claus
+# Another port etc.: systemctl --user edit claus, then e.g.
+#   [Service]
+#   Environment=PORT=4318
+#   Environment=CLAUS_STATE_DIR=%h/.config/claus-other
+[Unit]
+Description=claus: browser UI for Claude Code sessions and tasks
+Documentation=file:///usr/share/doc/claude-claus/README.md
+
+[Service]
+Type=simple
+WorkingDirectory=%h
+ExecStart=/usr/bin/node /usr/share/claus/server/index.mjs
+Environment=PORT=4317
+Environment=NODE_ENV=production
+# The tools Claude and git run need a normal PATH (systemd's is minimal); ~/.local/bin
+# holds the `claude` of Claude Code's installer
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Restart=on-failure
+RestartSec=3
+# Stop only the server: Claude sessions are saved and resumed at the next start
+KillMode=mixed
+TimeoutStopSec=15
+
+[Install]
+WantedBy=default.target

@@ -1,7 +1,6 @@
-.claus/
-__pycache__/
-*.artifact.tar.gz
-artifacts/*/
-!artifacts/styles/
+node_modules
+dist
 *.rpm
+# A project's task files and claus data: kept out of this repository
 tasks/
+.claus/

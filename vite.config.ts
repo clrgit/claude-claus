@@ -1,0 +1,40 @@
+import { defineConfig, createLogger } from 'vite';
+import react from '@vitejs/plugin-react';
+
+// While the API server is (re)starting (at launch, and on every server edit under
+// `tsx watch`) the proxy can't connect and the page simply retries. Show one short
+// line for that instead of a stack trace; other errors are logged as usual.
+const logger = createLogger();
+const logError = logger.error;
+let lastNote = 0;
+logger.error = (msg, opts) => {
+  if (/proxy (socket )?error/.test(msg) && /ECONNREFUSED|ECONNRESET/.test(msg)) {
+    if (Date.now() - lastNote > 5000) logger.info('  (API server not up yet; the page will reconnect)', { timestamp: true });
+    lastNote = Date.now();
+    return;
+  }
+  logError(msg, opts);
+};
+
+const API = `127.0.0.1:${process.env.API_PORT ?? 4317}`;
+
+export default defineConfig({
+  root: 'web',
+  plugins: [react()],
+  customLogger: logger,
+  // Stable file names (no content hash): the rpm (qrpm.yml) lists every installed file by name.
+  // The server sends them with ETags, so a browser revalidates instead of keeping an old copy.
+  build: {
+    outDir: '../dist/web',
+    emptyOutDir: true,
+    rolldownOptions: { output: { entryFileNames: 'assets/[name].js', chunkFileNames: 'assets/[name].js', assetFileNames: 'assets/[name][extname]' } },
+  },
+  worker: { format: 'es', rolldownOptions: { output: { entryFileNames: 'assets/[name].js', chunkFileNames: 'assets/[name].js' } } },
+  server: {
+    port: 5173,
+    proxy: {
+      '/api': `http://${API}`,
+      '/ws': { target: `ws://${API}`, ws: true },
+    },
+  },
+});

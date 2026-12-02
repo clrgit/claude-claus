@@ -1,0 +1,80 @@
+# QRPM configuration file of claude-claus: the claus server bundle, the UI, the claus
+# command and a systemd user service. Build with 'npm run rpm' (scripts/rpm.sh) in the
+# repository, not with a bare 'qrpm': qrpm packs the whole directory it runs in into the
+# source tarball, node_modules included (over a gigabyte). scripts/rpm.sh builds dist/ first
+# and runs qrpm in a staging directory that holds only the files below, laid out as here
+# (paths are relative to the repository). The rpm lands in the repository
+#
+# The package needs no node_modules at run time, only Node.js 22 or newer and an installed
+# Claude Code: it does not carry Claude Code, the server runs the user's `claude` (see
+# server/paths.ts)
+#
+# The version stands here and in package.json; scripts/bundle.mjs stops when they differ.
+# Raise 'release' when the package is rebuilt without a new version
+#
+# Every installed file is listed by name: the UI's files have stable names for this (see
+# vite.config.ts). When the build gains a file, add it below (npm run dist says which)
+
+name: claude-claus
+summary: A browser UI for Claude Code sessions
+description: |
+  claus runs Claude Code sessions in a browser UI: several sessions side by side, their
+  changes and git, and tasks with pages to read and comment on, answered by the session of
+  the task. It runs as a user service on http://127.0.0.1:4317
+
+# Where the server, the UI and the command lie
+home: /usr/share/claus
+unitdir: /usr/lib/systemd/user
+
+version: 1.0.0
+release: 1
+
+license: MIT
+
+# /usr/bin/node and not "nodejs >= 22": Fedora's nodejs carries an epoch, which makes a
+# version compare pass for any version, and NodeSource's package has another name scheme
+require:
+  - /usr/bin/node
+  - git
+
+$home/server:
+  - dist/server/index.mjs
+  - dist/server/task-rules.md
+
+$home/web:
+  - dist/web/index.html
+  - dist/web/favicon.svg
+
+$home/web/assets:
+  - dist/web/assets/index.js
+  - dist/web/assets/index.css
+  - dist/web/assets/highlight.worker.js
+
+# Executable: scripts/bundle.mjs sets the mode, which the package keeps
+$home/bin:
+  - dist/bin/claus.mjs
+
+$sysbindir:
+  - name: claus
+    symlink: /usr/share/claus/bin/claus.mjs
+
+$unitdir:
+  - packaging/claus.service
+
+$pckdocdir:
+  - README.md
+  - LICENSE
+
+# The service starts at the login of every user from now on; a running one is left alone
+post: |
+  if [ "$1" -eq 1 ]; then
+    systemctl --global enable claus.service >/dev/null 2>&1 || :
+    echo "claus: start it with 'systemctl --user start claus' (it starts by itself at the next login)"
+  else
+    echo "claus: updated. Restart it with 'systemctl --user restart claus'; open sessions are resumed"
+  fi
+
+pre_uninstall: |
+  if [ "$1" -eq 0 ]; then
+    systemctl --global disable claus.service >/dev/null 2>&1 || :
+  fi

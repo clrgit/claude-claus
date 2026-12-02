@@ -1,5 +1,0 @@
-{
-  "name": "claude-claus",
-  "version": "0.1.0",
-  "description": "A browser interface for Claude sessions: task sessions that keep pages, served and fed by the claus server"
-}
