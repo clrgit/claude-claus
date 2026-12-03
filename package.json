@@ -11,7 +11,7 @@
     "build": "vite build",
     "start": "tsx server/index.ts",
     "typecheck": "tsc --noEmit",
-    "dev:alt": "PORT=4318 API_PORT=4318 CLAUS_STATE_DIR=$HOME/.config/claus-dev npm run dev",
+    "dev:alt": "PORT=4318 API_PORT=4318 WEB_PORT=5318 CLAUS_STATE_DIR=$HOME/.config/claus-dev npm run dev",
     "install-app": "scripts/install.sh",
     "bundle": "node scripts/bundle.mjs",
     "dist": "vite build && node scripts/bundle.mjs",

@@ -48,13 +48,13 @@ scripts/install.sh            # Node.js if needed, build, `claus` command, user 
 - Installs a systemd user service (Linux) or a LaunchAgent (macOS) on port 4317: it starts at login and restarts on failure; Claude sessions are saved and resumed across restarts. Logs: `journalctl --user -u claus -f`.
 - Puts `claus` in `~/.local/bin`, tied to that Node.
 - Options: `--port N`, `--state-dir DIR`, `--no-service`, `--dry-run`, `--uninstall`. Run it again after `git pull` to update. An install of before the rename (`claude-web`: its service, command and Node.js) is taken over.
-- Stop `npm run dev` first (it uses the same port), and develop next to the service with `npm run dev:alt` (port 4318, its own sessions).
+- Stop `npm run dev` first (it uses the same port), and develop next to the service with `npm run dev:alt` (port 4318, page on http://localhost:5318, its own sessions). `WEB_PORT=N npm run dev` picks another page port.
 
 ## Run
 
 ```bash
 npm install
-npm run dev        # hot reload: server :4317 (tsx watch) + Vite :5173 (HMR) → open http://localhost:5173
+npm run dev        # hot reload: server :4317 (tsx watch) + Vite :5317 (HMR) → open http://localhost:5317
 # or
 npm run build && npm start   # single server → http://localhost:4317
 ```

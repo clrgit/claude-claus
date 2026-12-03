@@ -17,6 +17,8 @@ logger.error = (msg, opts) => {
 };
 
 const API = `127.0.0.1:${process.env.API_PORT ?? 4317}`;
+// Not Vite's usual 5173, which other projects take; WEB_PORT overrides it.
+const WEB_PORT = Number(process.env.WEB_PORT ?? 5317);
 
 export default defineConfig({
   root: 'web',
@@ -31,7 +33,8 @@ export default defineConfig({
   },
   worker: { format: 'es', rolldownOptions: { output: { entryFileNames: 'assets/[name].js', chunkFileNames: 'assets/[name].js' } } },
   server: {
-    port: 5173,
+    port: WEB_PORT,
+    strictPort: true, // fail when taken, rather than moving to a port nobody expects
     proxy: {
       '/api': `http://${API}`,
       '/ws': { target: `ws://${API}`, ws: true },
