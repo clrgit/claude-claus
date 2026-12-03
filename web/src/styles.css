@@ -374,9 +374,15 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
 .seg button:last-child { border-radius: 0 6px 6px 0; border-left: none; }
 .seg button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
 .file-diff-body { flex: 1; overflow: auto; padding: 10px 12px; }
-/* A diff that fills its pane: the pane (.file-diff-body) scrolls it both ways, so the box grows with the longest line */
-.diff.diff-fill { overflow: visible; width: max-content; min-width: 100%; box-sizing: border-box; }
-.diff.diff-fill .diff-body { max-height: none; overflow: visible; }
+/* A diff that fills its pane: the box takes the pane's remaining height and its body scrolls both ways, so the
+   header stays on top and the sideways scrollbar stays at the bottom of the box, both always in view. The row
+   windowing (virtual.ts scrollParent) then uses .diff-body as its scroller. */
+.file-diff-body:has(> .diff-fill) { display: flex; flex-direction: column; }
+.file-diff-body:has(> .diff-fill) > :not(.diff-fill) { flex: none; }
+.diff.diff-fill { flex: 1; min-height: 240px; /* a tall image diff above it scrolls the pane instead of squashing the diff */ display: flex; flex-direction: column; box-sizing: border-box; }
+.diff.diff-fill .diff-head, .diff.diff-fill .diff-more { flex: none; }
+.diff.diff-fill .diff-head { border-bottom: 1px solid var(--border); }
+.diff.diff-fill .diff-body { flex: 1; min-height: 0; max-height: none; overflow: auto; }
 /* Wrap (the diff's Wrap button): long lines break instead, and the diff is as wide as its pane */
 .diff.wrap .diff-table { width: 100%; }
 .diff.wrap .diff-table .code { white-space: pre-wrap; word-break: break-all; }
