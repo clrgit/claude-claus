@@ -199,7 +199,9 @@ export class Session extends EventEmitter {
               settings: { autoCompactWindow: Math.max(100_000, ts.contextLimit) } as any,
             }
           : {}),
-        permissionMode: this.modeChosen ? this.meta.permissionMode : undefined,
+        // Not chosen: the mode `claude` in a terminal starts in (settings, else auto). Left out, the
+        // SDK starts in default instead, while the UI shows the predicted mode.
+        permissionMode: this.modeChosen ? this.meta.permissionMode : (this.meta.permissionMode = defaultPermissionMode(this.meta.cwd) as PermissionMode),
         allowDangerouslySkipPermissions: true,
         resume,
         includePartialMessages: true,
