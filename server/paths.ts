@@ -84,9 +84,11 @@ export function projectDir(project: string) {
 // --- Claude Code ------------------------------------------------------------------------
 
 function findClaude(): string | undefined {
-  // ~/.local/bin is where Claude Code's installer puts `claude` (a user service's PATH may lack
-  // it); ~/.claude/local/claude is where older installs put it
-  const dirs = [...(process.env.PATH ?? '').split(path.delimiter).filter(Boolean), path.join(homedir(), '.local/bin'), path.join(homedir(), '.claude/local')];
+  // ~/.local/bin is where Claude Code's installer puts `claude`, the system one: look there
+  // first. The PATH can put another ahead of it, such as an old `npm i -g` copy in the bin of
+  // the nvm Node that runs claus (that one rejected --permission-mode auto). A user service's
+  // PATH may lack ~/.local/bin. ~/.claude/local/claude is where older installs put it.
+  const dirs = [path.join(homedir(), '.local/bin'), ...(process.env.PATH ?? '').split(path.delimiter).filter(Boolean), path.join(homedir(), '.claude/local')];
   for (const d of dirs) {
     const f = path.join(d, 'claude');
     try {

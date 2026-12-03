@@ -2,7 +2,7 @@
 
 claus runs and watches several Claude Code sessions from a browser, and carries the task workflow of claus: tasks with their own memory, pages to read and comment on, answered by the task's session. Built on the Claude Agent SDK, so each session is a real Claude Code session: your settings, CLAUDE.md, skills, MCP servers and hooks all load, and sessions show up in `claude --resume`.
 
-Needs Claude Code installed (the `claude` command, logged in once): claus runs it and does not carry its own. It looks for `claude` on the PATH, in `~/.local/bin` and in `~/.claude/local`, at every session start; set `CLAUS_CLAUDE` to use another.
+Needs Claude Code installed (the `claude` command, logged in once): claus runs it and does not carry its own. It looks for `claude` in `~/.local/bin` (where the installer puts it), then on the PATH and in `~/.claude/local`, at every session start; set `CLAUS_CLAUDE` to use another.
 
 ## Install from the rpm (Fedora, Oracle Linux)
 
