@@ -105,7 +105,7 @@ export function App() {
       <div className="app">
         <aside className="sidebar" style={{ width: sidebar.size }}>
           <div className="sidebar-head">
-            <span className="brand"><Crab /> Claude Sessions</span>
+            <span className="brand"><Crab /> Claude Sessions <span className="version">v{__APP_VERSION__}</span></span>
             <span className={`conn ${connected ? 'on' : 'off'}`} title={connected ? 'Connected' : 'Disconnected'} />
           </div>
           <button className="primary new-btn" onClick={() => setShowNew(true)}>

@@ -1,5 +1,6 @@
 import { defineConfig, createLogger } from 'vite';
 import react from '@vitejs/plugin-react';
+import { readFileSync } from 'node:fs';
 
 // While the API server is (re)starting (at launch, and on every server edit under
 // `tsx watch`) the proxy can't connect and the page simply retries. Show one short
@@ -20,8 +21,12 @@ const API = `127.0.0.1:${process.env.API_PORT ?? 4317}`;
 // Not Vite's usual 5173, which other projects take; WEB_PORT overrides it.
 const WEB_PORT = Number(process.env.WEB_PORT ?? 5317);
 
+// The app's version, shown in the sidebar header
+const { version } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
+
 export default defineConfig({
   root: 'web',
+  define: { __APP_VERSION__: JSON.stringify(version) },
   plugins: [react()],
   customLogger: logger,
   // Stable file names (no content hash): the rpm (qrpm.yml) lists every installed file by name.
