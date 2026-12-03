@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useTransition } from 'rea
 import { actions, useStore, useTranscript } from '../store';
 import { BlockList } from './Blocks';
 import { Composer } from './Composer';
+import { Welcome } from './Crab';
 import { PermissionPanel } from './PermissionPanel';
 import { Meter, useContextPercent } from './Usage';
 import { ChangesView } from './ChangesView';
@@ -270,6 +271,8 @@ export function SessionView({ id, onShowUsage }: { id: string; onShowUsage: () =
       {(() => {
         const chat = (
           <div className="transcript" ref={scroller} onScroll={onScroll}>
+            {/* A new or /cleared session: greet until the first message */}
+            {!t.blocks.length && !partial.length && meta.status !== 'running' && <Welcome />}
             <div className="transcript-body" ref={body}>
               <BlockList blocks={t.blocks} cwd={meta.cwd} />
               <BlockList blocks={partial} cwd={meta.cwd} />

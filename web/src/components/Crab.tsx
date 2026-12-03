@@ -1,4 +1,4 @@
-import type { ReactElement } from 'react';
+import { useState, type ReactElement } from 'react';
 // Pixel-art Claude crab mascot. Each string is a row; '#' = body, 'o' = eye.
 const PIXELS = [
   '..#########..',
@@ -32,5 +32,29 @@ export function Crab({ size = 18 }: { size?: number }) {
     >
       {rects}
     </svg>
+  );
+}
+
+const GREETINGS = [
+  'Fresh session, clean claws. What are we building?',
+  'All clear! I promise not to pinch your code.',
+  "Scuttling at the ready. What's on your mind?",
+  'A blank slate. My favourite kind of beach.',
+  'No context, no worries. Tell me everything.',
+  'Shell yeah, a new session!',
+  "I'm all ears. Well, all claws. Same thing.",
+  "Feeling crabby? Let's fix that bug together.",
+  'Ready to scuttle sideways into your codebase.',
+  "Tide's out, memory's empty. Let's make waves.",
+];
+
+/** The empty conversation: a big crab and a little greeting, picked fresh each time it appears. */
+export function Welcome() {
+  const [msg] = useState(() => GREETINGS[Math.floor(Math.random() * GREETINGS.length)]);
+  return (
+    <div className="welcome">
+      <span className="welcome-crab"><Crab size={56} /></span>
+      <div className="welcome-msg">{msg}</div>
+    </div>
   );
 }

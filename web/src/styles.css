@@ -121,6 +121,14 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
 
 .transcript { flex: 1; overflow-y: auto; padding: 18px max(18px, calc((100% - 960px) / 2)); }
 .transcript-body > * { margin-bottom: 10px; }
+/* The empty conversation (Crab.tsx Welcome): a big crab with a greeting, centred in the transcript */
+.transcript:has(> .welcome) { display: flex; flex-direction: column; }
+.welcome { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; text-align: center; color: var(--dim); animation: welcome-in 0.4s ease-out; }
+.welcome-crab { color: var(--accent); display: inline-flex; animation: welcome-scuttle 3.2s ease-in-out infinite; }
+.welcome-msg { font-size: 15px; max-width: 360px; }
+@keyframes welcome-in { from { opacity: 0; transform: translateY(6px); } }
+@keyframes welcome-scuttle { 0%, 70%, 100% { transform: translateX(0); } 76% { transform: translateX(-6px); } 82% { transform: translateX(6px); } 88% { transform: translateX(-3px); } 94% { transform: translateX(2px); } }
+@media (prefers-reduced-motion: reduce) { .welcome, .welcome-crab { animation: none; } }
 /* Long conversations: the browser skips layout and paint for messages out of view. The intrinsic size
    is a placeholder until a message is first rendered; `auto` then remembers its real height. */
 .transcript-body > * { content-visibility: auto; contain-intrinsic-size: auto 60px; }
