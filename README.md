@@ -18,7 +18,7 @@ node --version                                                    # the current 
 Then, on every system:
 
 ```bash
-sudo dnf install ./claude-claus-0.4.0-1.x86_64.rpm
+sudo dnf install ./claude-claus-0.5.0-1.x86_64.rpm
 systemctl --user start claus           # it starts by itself at every login from now on
 claus                                  # a session in the current folder
 ```
@@ -33,7 +33,7 @@ claus                                  # a session in the current folder
 
 ```bash
 sudo dnf install ruby rubygems rpm-build && gem install qrpm    # once
-npm run rpm               # → claude-claus-0.4.0-1.x86_64.rpm in the repository (npm run rpm -- -v shows rpmbuild)
+npm run rpm               # → claude-claus-0.5.0-1.x86_64.rpm in the repository (npm run rpm -- -v shows rpmbuild)
 ```
 
 Not a bare `qrpm` in the repository: qrpm packs the whole folder it runs in into the source tarball, `node_modules` included (over a gigabyte), and hides rpmbuild's output, so it seems to hang. `npm run rpm` (`scripts/rpm.sh`) builds `dist/` (`npm run dist`: the server bundled into one file with esbuild, the UI, the rules for task sessions and the command), copies just the files `packaging/qrpm.yml` lists into a staging folder and runs qrpm there: a 1 MB rpm in seconds. Every installed file is listed in `packaging/qrpm.yml`; `npm run dist` stops when that list and `dist/` differ, or when the versions in `packaging/qrpm.yml` and `package.json` differ: raise both together. License: MIT.
