@@ -57,6 +57,24 @@ const CYCLE: PermissionMode[] = ['default', 'acceptEdits', 'plan', 'auto'];
 const drafts = new Map<string, { text: string; images: Img[] }>();
 const DRAFT_KEY = (id: string) => `draft:${id}`;
 
+// Sent messages, per project folder like the Claude Code CLI, newest last. ↑ / ↓ step through them.
+const HISTORY_KEY = (cwd: string) => `history:${cwd}`;
+const HISTORY_MAX = 200;
+function loadHistory(cwd: string): string[] {
+  try {
+    const h = JSON.parse(localStorage.getItem(HISTORY_KEY(cwd)) ?? '[]');
+    return Array.isArray(h) ? h : [];
+  } catch {
+    return [];
+  }
+}
+function remember(cwd: string, t: string) {
+  if (!t.trim()) return;
+  const h = loadHistory(cwd).filter((x) => x !== t);
+  h.push(t);
+  localStorage.setItem(HISTORY_KEY(cwd), JSON.stringify(h.slice(-HISTORY_MAX)));
+}
+
 export function Composer({ session }: { session: SessionMeta }) {
   const id = session.id;
   const [text, setText] = useState(() => drafts.get(id)?.text ?? localStorage.getItem(DRAFT_KEY(id)) ?? '');
@@ -65,6 +83,11 @@ export function Composer({ session }: { session: SessionMeta }) {
   const ta = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const busy = session.status === 'running' || session.status === 'waiting';
+  // Where we are in the history: -1 is the text being written (kept in `draft` while browsing).
+  const hist = useRef<{ idx: number; draft: string; entries: string[] }>({ idx: -1, draft: '', entries: [] });
+  useEffect(() => {
+    hist.current = { idx: -1, draft: '', entries: [] };
+  }, [id]);
 
   useEffect(() => {
     drafts.set(id, { text, images });
@@ -125,6 +148,8 @@ export function Composer({ session }: { session: SessionMeta }) {
       return true;
     }
     cmd.run(parsed[1], session);
+    remember(session.cwd, t.trim());
+    hist.current.idx = -1;
     setText('');
     return true;
   };
@@ -140,6 +165,8 @@ export function Composer({ session }: { session: SessionMeta }) {
     }
     if (!runLocal(it.value)) {
       actions.send(id, it.value, []);
+      remember(session.cwd, it.value);
+      hist.current.idx = -1;
       setText('');
     }
   };
@@ -148,11 +175,41 @@ export function Composer({ session }: { session: SessionMeta }) {
     if (!images.length && runLocal(text)) return;
     if (!text.trim() && !images.length) return;
     actions.send(id, text.trim(), images.map(({ mediaType, data }) => ({ mediaType, data })));
+    remember(session.cwd, text.trim());
+    hist.current.idx = -1;
     setText('');
     setImages([]);
   };
 
-  const onKeyDown = (e: React.KeyboardEvent) => {
+  /** ↑ / ↓ through the sent messages, when the caret is on the first / last line. True when handled. */
+  const browse = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if ((e.key !== 'ArrowUp' && e.key !== 'ArrowDown') || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || e.nativeEvent.isComposing) return false;
+    const el = e.currentTarget;
+    if (el.selectionStart !== el.selectionEnd) return false;
+    const h = hist.current;
+    const up = e.key === 'ArrowUp';
+    if (up ? text.lastIndexOf('\n', el.selectionStart - 1) !== -1 : text.indexOf('\n', el.selectionStart) !== -1) return false;
+    if (h.idx === -1) {
+      if (!up) return false;
+      h.entries = loadHistory(session.cwd);
+      h.draft = text;
+    }
+    const next = h.idx === -1 ? h.entries.length - 1 : h.idx + (up ? -1 : 1);
+    if (next < 0) return true; // at the oldest: stay
+    e.preventDefault();
+    const value = next >= h.entries.length ? h.draft : h.entries[next];
+    h.idx = next >= h.entries.length ? -1 : next;
+    setText(value);
+    setDismissed(value); // no slash-command menu over a recalled message
+    requestAnimationFrame(() => {
+      const t = ta.current;
+      if (t) t.selectionStart = t.selectionEnd = up ? 0 : t.value.length;
+    });
+    return true;
+  };
+
+  const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (!items.length && browse(e)) return;
     if (items.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
       e.preventDefault();
       setSel((x) => (x + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length);
