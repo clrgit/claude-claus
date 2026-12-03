@@ -210,7 +210,9 @@ const GIT_KEYS: { title: string; panel?: Panel; keys: [string, string][] }[] = [
     keys: [
       ['j  ↓', 'Next file'],
       ['k  ↑', 'Previous file'],
-      ['Space', 'Stage or unstage the file'],
+      ['Space', 'Stage or unstage the file (or the selected files)'],
+      ['Ctrl+click', 'Add or remove a file from the selection'],
+      ['Shift+click', 'Select a range of files'],
       ['a', 'Stage all'],
       ['c', 'Write the commit message'],
       ['Ctrl+Enter', 'Commit (in the message box)'],
@@ -918,6 +920,46 @@ function FilesPanel({ ctx, sel }: { ctx: Ctx; sel: Sel }) {
   const unstaged = files.filter((f) => f.unstaged && !f.conflicted);
   const selected = sel?.kind === 'file' ? sel.path : null;
 
+  // Several files picked with Ctrl/Shift+click, all in one group (staged or unstaged), to stage or
+  // unstage together. `anchor` is where a Shift+click range starts.
+  const [multi, setMulti] = useState<{ side: 'staged' | 'unstaged'; paths: string[]; anchor: string } | null>(null);
+  const sideList = (side: 'staged' | 'unstaged') => (side === 'staged' ? staged : unstaged);
+  // Only the picked files still in their group (staging moves them to the other one).
+  const picked = multi ? multi.paths.filter((p) => sideList(multi.side).some((f) => f.path === p)) : [];
+  const multiSide = picked.length > 1 ? multi!.side : null;
+  /** The files an action on `path` in `side` applies to: the whole selection when `path` is part of it. */
+  const targets = (side: string, path: string) => (multiSide === side && picked.includes(path) ? picked : [path]);
+  const stageOrUnstage = (side: 'staged' | 'unstaged', paths: string[]) => {
+    const op = side === 'staged' ? 'unstage' : 'stage';
+    ctx.run(`${op === 'stage' ? 'Stage' : 'Unstage'}${paths.length > 1 ? ` ${paths.length} files` : ''}`, { op, paths });
+    setMulti(null);
+  };
+  const click = (e: React.MouseEvent, f: any, side: 'staged' | 'unstaged' | 'conflict') => {
+    ctx.select({ kind: 'file', path: f.path });
+    if (side === 'conflict') return setMulti(null);
+    const add = e.ctrlKey || e.metaKey;
+    const same = multi?.side === side;
+    if (e.shiftKey && same) {
+      const list = sideList(side).map((x) => x.path);
+      const a = list.indexOf(multi!.anchor);
+      const b = list.indexOf(f.path);
+      if (a >= 0 && b >= 0) {
+        const range = list.slice(Math.min(a, b), Math.max(a, b) + 1);
+        setMulti({ side, anchor: multi!.anchor, paths: add ? [...new Set([...picked, ...range])] : range });
+        return;
+      }
+    }
+    if (add && same) {
+      const paths = picked.includes(f.path) ? picked.filter((p) => p !== f.path) : [...picked, f.path];
+      setMulti({ side, anchor: f.path, paths });
+      return;
+    }
+    // A plain click, or the first pick in another group, starts a new selection here.
+    if (add && !same && selected && sideList(side).some((x) => x.path === selected) && selected !== f.path)
+      setMulti({ side, anchor: f.path, paths: [selected, f.path] });
+    else setMulti({ side, anchor: f.path, paths: [f.path] });
+  };
+
   // Keep a file selected while there are changes.
   useEffect(() => {
     if (!files.length) {
@@ -938,6 +980,9 @@ function FilesPanel({ ctx, sel }: { ctx: Ctx; sel: Sel }) {
       } else if ((e.key === 'k' || e.key === 'ArrowUp') && order.length) {
         e.preventDefault();
         ctx.select({ kind: 'file', path: order[Math.max(idx - 1, 0)].path });
+      } else if (e.key === ' ' && multiSide && picked.includes(selected ?? '')) {
+        e.preventDefault();
+        stageOrUnstage(multiSide, picked);
       } else if (e.key === ' ' && selected) {
         e.preventDefault();
         const f = files.find((x) => x.path === selected);
@@ -988,12 +1033,12 @@ function FilesPanel({ ctx, sel }: { ctx: Ctx; sel: Sel }) {
     return (
       <div
         key={key}
-        className={`file-row${selected === f.path ? ' active' : ''}`}
-        onClick={() => ctx.select({ kind: 'file', path: f.path })}
+        className={`file-row${selected === f.path ? ' active' : ''}${multiSide === side && picked.includes(f.path) ? ' picked' : ''}`}
+        onClick={(e) => click(e, f, side)}
         onDoubleClick={(e) => {
-          if (!toggle || (e.target as HTMLElement).closest('button')) return;
+          if (!toggle || side === 'conflict' || (e.target as HTMLElement).closest('button')) return;
           window.getSelection()?.removeAllRanges();
-          ctx.run(toggle === 'stage' ? 'Stage' : 'Unstage', { op: toggle, paths: [f.path] });
+          stageOrUnstage(side, targets(side, f.path));
         }}
       >
         <span className={`fs fs-${letter === '?' ? 'u' : letter}`}>{letter}</span>
@@ -1004,7 +1049,7 @@ function FilesPanel({ ctx, sel }: { ctx: Ctx; sel: Sel }) {
         </span>
         <span className="file-row-actions">
           {side === 'unstaged' && (
-            <button className="icon" title="Discard changes" onClick={(e) => (e.stopPropagation(), discard([f.path]))}>
+            <button className="icon" title="Discard changes" onClick={(e) => (e.stopPropagation(), discard(targets(side, f.path)))}>
               ↺
             </button>
           )}
@@ -1013,7 +1058,8 @@ function FilesPanel({ ctx, sel }: { ctx: Ctx; sel: Sel }) {
             title={side === 'staged' ? 'Unstage (space)' : 'Stage (space)'}
             onClick={(e) => {
               e.stopPropagation();
-              ctx.run(side === 'staged' ? 'Unstage' : 'Stage', { op: side === 'staged' ? 'unstage' : 'stage', paths: [f.path] });
+              if (side === 'conflict') return ctx.run('Stage', { op: 'stage', paths: [f.path] });
+              stageOrUnstage(side, targets(side, f.path));
             }}
           >
             {side === 'staged' ? '−' : '+'}
@@ -1039,6 +1085,11 @@ function FilesPanel({ ctx, sel }: { ctx: Ctx; sel: Sel }) {
           <div className="file-group">
             <div className="file-group-head">
               Staged <span className="dim">{staged.length}</span>
+              {multiSide === 'staged' && (
+                <button className="link" onClick={() => stageOrUnstage('staged', picked)}>
+                  Unstage {picked.length} selected
+                </button>
+              )}
               <button className="link" onClick={() => ctx.run('Unstage all', { op: 'unstageAll' })}>
                 Unstage all
               </button>
@@ -1052,6 +1103,11 @@ function FilesPanel({ ctx, sel }: { ctx: Ctx; sel: Sel }) {
           <div className="file-group">
             <div className="file-group-head">
               Changes <span className="dim">{unstaged.length}</span>
+              {multiSide === 'unstaged' && (
+                <button className="link" onClick={() => stageOrUnstage('unstaged', picked)}>
+                  Stage {picked.length} selected
+                </button>
+              )}
               <button className="link" onClick={() => discard(unstaged.map((f) => f.path))}>
                 Discard all
               </button>
