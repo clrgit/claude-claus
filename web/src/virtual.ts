@@ -69,3 +69,18 @@ export function virtualStyle(lines: string[], lineCount: number) {
   }
   return { minWidth: `calc(${max}ch + ${String(lineCount).length * 2 + 8}ch)`, ['--ln-w' as string]: `${String(lineCount).length + 1}ch` };
 }
+
+/**
+ * Scroll the table's scroll container so row `index` (0-based) shows a few rows below the top,
+ * unless it is in view already. Measures the row itself when every row is in the DOM.
+ */
+export function revealRow(table: HTMLTableElement | null, index: number, virtual: boolean) {
+  const sc = scrollParent(table);
+  if (!table || !sc) return;
+  const scTop = sc.getBoundingClientRect().top - sc.scrollTop;
+  const tr = virtual ? null : table.tBodies[0]?.rows[index];
+  const top = (tr ?? table).getBoundingClientRect().top - scTop + (tr ? 0 : index * ROW_H);
+  const h = tr ? tr.offsetHeight : ROW_H;
+  if (top >= sc.scrollTop && top + h <= sc.scrollTop + sc.clientHeight) return;
+  sc.scrollTop = Math.max(0, top - 3 * ROW_H);
+}

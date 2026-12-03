@@ -1,7 +1,7 @@
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { structuredPatch, diffWordsWithSpace } from 'diff';
 import { cachedHighlight, highlightLines, markRanges } from '../highlight';
-import { ROW_H, scrollToRow, useRowWindow, VIRTUAL_FROM, virtualStyle } from '../virtual';
+import { revealRow, ROW_H, scrollToRow, useRowWindow, VIRTUAL_FROM, virtualStyle } from '../virtual';
 
 /** Lets a parent step through the change blocks (n / p), also those not rendered yet. */
 export interface DiffNav {
@@ -299,7 +299,15 @@ function Windowed({ count, starts, nav, sizing, className, children }: { count: 
   const split = className.includes('split');
   const win = useRowWindow(table, count, virtual);
   const [cursor, setCursor] = useState(-1);
-  useEffect(() => setCursor(-1), [starts]);
+  // Open at the first change. A reload with the same change blocks (the list refreshed) keeps the scroll.
+  const shown = useRef('');
+  useLayoutEffect(() => {
+    const key = `${count}:${starts.join(',')}`;
+    if (key === shown.current) return;
+    shown.current = key;
+    setCursor(starts.length ? 0 : -1);
+    if (starts.length) revealRow(table.current, starts[0], virtual);
+  }, [starts, count, virtual]);
   if (nav)
     nav.current = {
       jump(dir) {
