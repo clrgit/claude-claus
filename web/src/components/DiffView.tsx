@@ -132,9 +132,29 @@ const Segs = ({ segs, cls }: { segs: Seg[]; cls: string }) => (
 );
 
 /** `file` names the file for syntax highlighting when `path` (the shown heading) is not given. */
+// Long diffs render only the rows in view, one fixed-height line per row, so they can't wrap.
+// With wrapping on, diffs up to this many rows render in full instead; longer ones stay unwrapped.
+const WRAP_MAX_ROWS = 3000;
+
+/** Wrap long lines in diffs (on) or scroll them sideways (off): one choice for every diff, kept. */
+function useDiffWrap(): [boolean, () => void] {
+  const [wrap, setWrap] = useState(() => localStorage.getItem('diffWrap') === '1');
+  useEffect(() => {
+    const on = () => setWrap(localStorage.getItem('diffWrap') === '1');
+    window.addEventListener('diff-wrap', on);
+    return () => window.removeEventListener('diff-wrap', on);
+  }, []);
+  const toggle = () => {
+    localStorage.setItem('diffWrap', wrap ? '0' : '1');
+    window.dispatchEvent(new Event('diff-wrap'));
+  };
+  return [wrap, toggle];
+}
+
 export const DiffView = memo(function DiffView({ hunks, path, file, maxRows = 400, className, nav }: { hunks: Hunk[]; path?: string; file?: string; maxRows?: number; className?: string; nav?: { current: DiffNav | null } }) {
   const [split, setSplit] = useState(() => localStorage.getItem('diffSplit') === '1');
   const [showAll, setShowAll] = useState(false);
+  const [wrapOn, toggleWrap] = useDiffWrap();
   const { rows, oldSide, newSide } = useMemo(() => buildRows(hunks), [hunks]);
   const hl = useHighlight(file ?? path, oldSide, newSide);
   const stats = useMemo(() => {
@@ -152,6 +172,7 @@ export const DiffView = memo(function DiffView({ hunks, path, file, maxRows = 40
 
   const visible = useMemo(() => (showAll ? rows : rows.slice(0, maxRows)), [rows, showAll, maxRows]);
   if (!hunks.length) return <div className="diff-empty">No changes</div>;
+  const wrap = wrapOn && visible.length <= WRAP_MAX_ROWS;
 
   const toggle = () => {
     localStorage.setItem('diffSplit', split ? '0' : '1');
@@ -159,16 +180,19 @@ export const DiffView = memo(function DiffView({ hunks, path, file, maxRows = 40
   };
 
   return (
-    <div className={`diff${className ? ' ' + className : ''}`}>
+    <div className={`diff${wrap ? ' wrap' : ''}${className ? ' ' + className : ''}`}>
       <div className="diff-head">
         {path && <span className="diff-path">{path}</span>}
         <span className="diff-stat add">+{stats.add}</span>
         <span className="diff-stat del">−{stats.del}</span>
+        <button className="link" onClick={toggleWrap} title={wrapOn && !wrap ? `Too long to wrap (over ${WRAP_MAX_ROWS} lines): long lines scroll sideways` : wrapOn ? 'Long lines scroll sideways' : 'Wrap long lines'}>
+          {wrapOn ? 'No wrap' : 'Wrap'}
+        </button>
         <button className="link" onClick={toggle}>
           {split ? 'Unified' : 'Split'}
         </button>
       </div>
-      <div className="diff-body">{split ? <SplitRows rows={visible} hl={hl} sizing={sizing} nav={nav} /> : <UnifiedRows rows={visible} hl={hl} sizing={sizing} nav={nav} />}</div>
+      <div className="diff-body">{split ? <SplitRows rows={visible} hl={hl} sizing={sizing} nav={nav} wrap={wrap} /> : <UnifiedRows rows={visible} hl={hl} sizing={sizing} nav={nav} wrap={wrap} />}</div>
       {rows.length > maxRows && !showAll && (
         <button className="link diff-more" onClick={() => setShowAll(true)}>
           Show {rows.length - maxRows} more lines
@@ -178,10 +202,10 @@ export const DiffView = memo(function DiffView({ hunks, path, file, maxRows = 40
   );
 });
 
-function UnifiedRows({ rows, hl, sizing, nav }: { rows: Row[]; hl: Hl; sizing: object; nav?: { current: DiffNav | null } }) {
+function UnifiedRows({ rows, hl, sizing, nav, wrap }: { rows: Row[]; hl: Hl; sizing: object; nav?: { current: DiffNav | null }; wrap: boolean }) {
   const starts = useMemo(() => rows.flatMap((r, i) => ((r as any).start ? [i] : [])), [rows]);
   return (
-    <Windowed count={rows.length} starts={starts} nav={nav} sizing={sizing} className="diff-table">
+    <Windowed count={rows.length} starts={starts} nav={nav} sizing={sizing} wrap={wrap} className="diff-table">
       {(i, focus) => {
           const r = rows[i];
           if (r.type === 'gap')
@@ -221,7 +245,7 @@ function UnifiedRows({ rows, hl, sizing, nav }: { rows: Row[]; hl: Hl; sizing: o
   );
 }
 
-function SplitRows({ rows, hl, sizing, nav }: { rows: Row[]; hl: Hl; sizing: object; nav?: { current: DiffNav | null } }) {
+function SplitRows({ rows, hl, sizing, nav, wrap }: { rows: Row[]; hl: Hl; sizing: object; nav?: { current: DiffNav | null }; wrap: boolean }) {
   // Align deletions on the left with additions on the right.
   const { out, starts } = useMemo(() => {
     const out: { l?: Row; r?: Row; gap?: string }[] = [];
@@ -271,7 +295,7 @@ function SplitRows({ rows, hl, sizing, nav }: { rows: Row[]; hl: Hl; sizing: obj
     return [];
   };
   return (
-    <Windowed count={out.length} starts={starts} nav={nav} sizing={sizing} className="diff-table split">
+    <Windowed count={out.length} starts={starts} nav={nav} sizing={sizing} wrap={wrap} className="diff-table split">
       {(i, focus) => {
         const o = out[i];
         return o.gap ? (
@@ -293,9 +317,9 @@ function SplitRows({ rows, hl, sizing, nav }: { rows: Row[]; hl: Hl; sizing: obj
  * The table of a diff. Long ones render only the rows in view (see virtual.ts). `starts` are
  * the rows where change blocks begin, for the parent's n / p (`nav`).
  */
-function Windowed({ count, starts, nav, sizing, className, children }: { count: number; starts: number[]; nav?: { current: DiffNav | null }; sizing: object; className: string; children: (i: number, focus: boolean) => ReactNode }) {
+function Windowed({ count, starts, nav, sizing, wrap, className, children }: { count: number; starts: number[]; nav?: { current: DiffNav | null }; sizing: object; wrap: boolean; className: string; children: (i: number, focus: boolean) => ReactNode }) {
   const table = useRef<HTMLTableElement>(null);
-  const virtual = count > VIRTUAL_FROM;
+  const virtual = !wrap && count > VIRTUAL_FROM; // wrapped rows have no fixed height
   const split = className.includes('split');
   const win = useRowWindow(table, count, virtual);
   const [cursor, setCursor] = useState(-1);
@@ -314,16 +338,16 @@ function Windowed({ count, starts, nav, sizing, className, children }: { count: 
         if (!starts.length) return;
         const next = (cursor + dir + starts.length) % starts.length;
         setCursor(next);
-        scrollToRow(table.current, starts[next]);
+        scrollToRow(table.current, starts[next], virtual);
       },
     };
   const focused = cursor >= 0 ? starts[cursor] : -1;
   const rows: ReactNode[] = [];
   for (let i = win.start; i < win.end; i++) rows.push(children(i, i === focused));
   return (
-    <table ref={table} className={`${className}${virtual ? ' virtual' : ''}`} style={virtual ? (split ? { ['--ln-w' as string]: (sizing as any)['--ln-w'] } : sizing) : undefined}>
+    <table ref={table} className={`${className}${virtual ? ' virtual' : ''}`} style={virtual ? (split ? { ['--ln-w' as string]: (sizing as any)['--ln-w'], ['--code-w' as string]: (sizing as any)['--code-w'] } : sizing) : undefined}>
       {virtual && split && (
-        // Two equal halves (long lines are cut off) rather than one side as wide as its longest line
+        // Two equal halves rather than one side as wide as its longest line
         <colgroup>
           <col className="ln-col" />
           <col />

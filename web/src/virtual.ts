@@ -50,11 +50,15 @@ export function useRowWindow(ref: RefObject<HTMLElement | null>, count: number, 
 }
 
 /** Scroll the table's scroll container so row `index` (0-based) is centred: smoothly when it is near, at once when far. */
-export function scrollToRow(table: HTMLElement | null, index: number) {
+export function scrollToRow(table: HTMLElement | null, index: number, virtual = true) {
   const sc = scrollParent(table);
   if (!table || !sc) return;
-  const tableTop = table.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop;
-  const top = tableTop + index * ROW_H - sc.clientHeight / 2 + ROW_H / 2;
+  // Every row is in the DOM when not windowed, and may wrap: measure it.
+  const tr = virtual ? null : (table as HTMLTableElement).tBodies?.[0]?.rows[index];
+  const scTop = sc.getBoundingClientRect().top - sc.scrollTop;
+  const top = tr
+    ? tr.getBoundingClientRect().top - scTop - sc.clientHeight / 2 + tr.offsetHeight / 2
+    : table.getBoundingClientRect().top - scTop + index * ROW_H - sc.clientHeight / 2 + ROW_H / 2;
   const near = Math.abs(top - sc.scrollTop) < sc.clientHeight * 2;
   sc.scrollTo({ top, behavior: near ? 'smooth' : 'auto' });
 }
@@ -67,7 +71,7 @@ export function virtualStyle(lines: string[], lineCount: number) {
     if (l.includes('\t')) w += (l.split('\t').length - 1) * 7;
     if (w > max) max = w;
   }
-  return { minWidth: `calc(${max}ch + ${String(lineCount).length * 2 + 8}ch)`, ['--ln-w' as string]: `${String(lineCount).length + 1}ch` };
+  return { minWidth: `calc(${max}ch + ${String(lineCount).length * 2 + 8}ch)`, ['--ln-w' as string]: `${String(lineCount).length + 1}ch`, ['--code-w' as string]: `${max}ch` };
 }
 
 /**

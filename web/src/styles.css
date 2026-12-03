@@ -191,11 +191,11 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
 .diff-stat.add { color: var(--ok); }
 .diff-stat.del { color: var(--err); }
 .diff-body { overflow-x: auto; max-height: 600px; overflow-y: auto; }
-.diff-table { border-collapse: collapse; width: 100%; font-family: var(--mono); font-size: 12.5px; line-height: 1.45; }
+.diff-table { border-collapse: collapse; width: auto; min-width: 100%; font-family: var(--mono); font-size: 12.5px; line-height: 1.45; }
 .diff-table td { padding: 0 8px; vertical-align: top; }
 .diff-table .ln { width: 1%; min-width: 40px; text-align: right; color: var(--dim); user-select: none; opacity: 0.7; }
 .diff-table .sign { width: 1%; user-select: none; color: var(--dim); padding: 0 4px; }
-.diff-table .code { white-space: pre-wrap; word-break: break-all; }
+.diff-table .code { white-space: pre; } /* long lines scroll sideways, as in an editor */
 .diff-table tr.add, .diff-table td.add { background: var(--add-bg); }
 .diff-table tr.del, .diff-table td.del { background: var(--del-bg); }
 .diff-table tr.add .sign { color: var(--ok); }
@@ -374,7 +374,13 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
 .seg button:last-child { border-radius: 0 6px 6px 0; border-left: none; }
 .seg button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
 .file-diff-body { flex: 1; overflow: auto; padding: 10px 12px; }
+/* A diff that fills its pane: the pane (.file-diff-body) scrolls it both ways, so the box grows with the longest line */
+.diff.diff-fill { overflow: visible; width: max-content; min-width: 100%; box-sizing: border-box; }
 .diff.diff-fill .diff-body { max-height: none; overflow: visible; }
+/* Wrap (the diff's Wrap button): long lines break instead, and the diff is as wide as its pane */
+.diff.wrap .diff-table { width: 100%; }
+.diff.wrap .diff-table .code { white-space: pre-wrap; word-break: break-all; }
+.diff.diff-fill.wrap { width: auto; }
 .diff-table tr.chg-focus td { box-shadow: inset 0 2px 0 var(--accent); }
 .deleted-note { margin-bottom: 8px; }
 
@@ -934,9 +940,9 @@ kbd { font-family: var(--mono); font-size: 11.5px; padding: 0 5px; border: 1px s
 .diff-table.virtual td.ln { width: var(--ln-w); min-width: var(--ln-w); box-sizing: content-box; }
 .diff-table.virtual tr.gap td { font-size: 11.5px; }
 .diff-table tr.vspace td, .diff-table tr.vspace { padding: 0; border: none; background: none; }
-.diff-table.split.virtual { table-layout: fixed; width: 100%; min-width: 0; }
+/* Two equal halves, each as wide as the longest line of either side */
+.diff-table.split.virtual { table-layout: fixed; width: 100%; min-width: calc(2 * var(--code-w) + 2 * var(--ln-w) + 64px); }
 .diff-table.split.virtual col.ln-col { width: calc(var(--ln-w) + 16px); }
-.diff-table.split.virtual td.code { text-overflow: ellipsis; }
 
 /* Checkbox and radio labels act like buttons: clicking them shouldn't select their text */
 label:has(> input[type='checkbox']), label:has(> input[type='radio']) { user-select: none; -webkit-user-select: none; cursor: pointer; }
