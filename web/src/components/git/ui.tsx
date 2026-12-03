@@ -1,4 +1,4 @@
-import { useEffect, useMemo, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { DiffView, hunksFromStrings, type Hunk } from '../DiffView';
 
 export function Dialog({ title, children, onClose, actions, wide }: { title: ReactNode; children: ReactNode; onClose: () => void; actions?: ReactNode; wide?: boolean }) {
@@ -54,12 +54,64 @@ export function useHunks(original: string | null | undefined, current: string | 
   }, [original, current, path, full]);
 }
 
-export function FullDiff({ data, full }: { data: { path: string; original: string | null; current: string | null; note?: string } | null; full: boolean }) {
-  const hunks = useHunks(data?.note ? undefined : data?.original, data?.note ? undefined : data?.current, data?.path ?? '', full);
+export interface FileVersions {
+  path: string;
+  original: string | null;
+  current: string | null;
+  note?: string;
+  /** Set for image files: the two sides as data URLs (null when absent or too large). */
+  image?: boolean;
+  originalImage?: string | null;
+  currentImage?: string | null;
+}
+
+/** One picture of an image diff, with its size once loaded. */
+function ImageSide({ label, src, kind }: { label: string; src: string | null | undefined; kind: 'old' | 'new' }) {
+  const [size, setSize] = useState<string | null>(null);
+  useEffect(() => setSize(null), [src]);
+  return (
+    <figure className={`image-side image-${kind}`}>
+      <figcaption className="dim small">
+        {label}
+        {size && ` · ${size}`}
+        {src && ` · ${fmtBytes(Math.floor((src.length - src.indexOf(',') - 1) * 0.75))}`}
+      </figcaption>
+      {src ? (
+        <div className="image-frame">
+          <img src={src} alt={label} onLoad={(e) => setSize(`${e.currentTarget.naturalWidth}×${e.currentTarget.naturalHeight}`)} />
+        </div>
+      ) : (
+        <div className="dim small image-none">None</div>
+      )}
+    </figure>
+  );
+}
+
+const fmtBytes = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
+
+/** Before and after of an image, side by side (only one side for added/deleted files). */
+export function ImageDiff({ data }: { data: FileVersions }) {
+  const before = data.originalImage;
+  const after = data.currentImage;
+  if (!before && !after) return <div className="dim">Image too large to show</div>;
+  if (before && after && before === after) return <div className="image-diff"><ImageSide label="Unchanged" src={after} kind="new" /></div>;
+  return (
+    <div className="image-diff">
+      {before && <ImageSide label={after ? 'Before' : 'Deleted'} src={before} kind="old" />}
+      {after && <ImageSide label={before ? 'After' : 'New'} src={after} kind="new" />}
+    </div>
+  );
+}
+
+export function FullDiff({ data, full }: { data: FileVersions | null; full: boolean }) {
+  const textless = !!data?.note || (!!data?.image && data.original === null && data.current === null);
+  const hunks = useHunks(textless ? undefined : data?.original, textless ? undefined : data?.current, data?.path ?? '', full);
   if (!data) return <div className="dim small">Loading…</div>;
+  if (data.image && textless && !data.note) return <ImageDiff data={data} />;
   if (data.note) return <div className="dim">{data.note}</div>;
   return (
     <>
+      {data.image && <ImageDiff data={data} />}
       {data.original === null && <div className="dim small">New file</div>}
       {data.current === null && <div className="dim small">File deleted</div>}
       {hunks && <DiffView hunks={hunks} file={data.path} maxRows={full ? 20000 : 3000} className="diff-fill" />}

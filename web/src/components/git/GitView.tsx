@@ -1268,7 +1268,7 @@ function FileDetail({ ctx, path }: { ctx: Ctx; path: string }) {
         />
       </div>
       <div className="file-diff-body">
-        {view === 'full' || f.untracked || f.conflicted || data?.original == null || data?.current == null ? (
+        {view === 'full' || f.untracked || f.conflicted || data?.image || data?.original == null || data?.current == null ? (
           <FullDiff data={data} full={view === 'full'} />
         ) : (
           <HunkList ctx={ctx} data={data} staged={effMode === 'staged'} />

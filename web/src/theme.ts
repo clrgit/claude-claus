@@ -11,6 +11,8 @@ export const getTheme = (): ThemeSetting => (localStorage.getItem(KEY) as ThemeS
 export function applyTheme(setting: ThemeSetting = getTheme()) {
   const light = setting === 'light' || (setting === 'system' && media.matches);
   document.documentElement.dataset.theme = light ? 'light' : 'dark';
+  // The title bar of the installed app (PWA) takes the page's background (--bg in styles.css).
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', light ? '#e6e2da' : '#16171b');
 }
 
 // Follow the system while the setting is "system".

@@ -4,7 +4,7 @@
 import { execFile } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { repoRoot } from './git.js';
+import { imageType, repoRoot } from './git.js';
 
 const MAX_FILES = 50_000;
 const MAX_READ = 2 * 1024 * 1024;
@@ -68,6 +68,10 @@ export async function readProjectFile(cwd: string, rel: string) {
   if (!st.isFile()) return { path: rel, text: null, note: 'Not a file' };
   if (st.size > MAX_READ) return { path: rel, text: null, note: `File too large to show (${Math.round(st.size / 1024)} KB)` };
   const buf = readFileSync(real);
-  if (buf.subarray(0, 8000).includes(0)) return { path: rel, text: null, note: 'Binary file' };
+  if (buf.subarray(0, 8000).includes(0)) {
+    const mime = imageType(rel);
+    if (mime) return { path: rel, text: null, image: `data:${mime};base64,${buf.toString('base64')}`, mtimeMs: st.mtimeMs };
+    return { path: rel, text: null, note: 'Binary file' };
+  }
   return { path: rel, text: buf.toString('utf8'), mtimeMs: st.mtimeMs };
 }

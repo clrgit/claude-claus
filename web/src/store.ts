@@ -71,6 +71,9 @@ export interface FileDiff {
   original: string | null;
   current: string | null;
   note?: string;
+  image?: boolean;
+  originalImage?: string | null;
+  currentImage?: string | null;
 }
 
 export interface GitLogEntry {
@@ -391,7 +394,7 @@ function connect() {
       }
       case 'fileDiff': {
         const old = state.fileDiffs[msg.key];
-        if (msg.diff && !(old && old.original === msg.diff.original && old.current === msg.diff.current && old.note === msg.diff.note)) set({ fileDiffs: { ...state.fileDiffs, [msg.key]: msg.diff } });
+        if (msg.diff && !(old && old.original === msg.diff.original && old.current === msg.diff.current && old.note === msg.diff.note && old.originalImage === msg.diff.originalImage && old.currentImage === msg.diff.currentImage)) set({ fileDiffs: { ...state.fileDiffs, [msg.key]: msg.diff } });
         break;
       }
       case 'extRes': {
@@ -545,6 +548,8 @@ export interface ProjectFile {
   path: string;
   text: string | null;
   note?: string;
+  /** A binary image, as a data URL. */
+  image?: string;
 }
 
 /** Files tab: list the session's project files, or read one (path relative to the root). */

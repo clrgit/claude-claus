@@ -44,6 +44,11 @@ $home/server:
 $home/web:
   - dist/web/index.html
   - dist/web/favicon.svg
+  - dist/web/manifest.webmanifest
+  - dist/web/sw.js
+  - dist/web/icon-192.png
+  - dist/web/icon-512.png
+  - dist/web/apple-touch-icon.png
 
 $home/web/assets:
   - dist/web/assets/index.js

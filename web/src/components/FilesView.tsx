@@ -502,6 +502,12 @@ function FileViewer({ sessionId, path, root, cwd, review, setReview }: { session
       <div className="file-diff-body file-view-body" ref={body} onScroll={(e) => (fm.scrollTop = e.currentTarget.scrollTop)}>
         {!file ? (
           <div className="dim small">Loading…</div>
+        ) : file.image ? (
+          <div className="image-diff">
+            <div className="image-frame">
+              <img src={file.image} alt={path} />
+            </div>
+          </div>
         ) : file.text == null ? (
           <div className="dim">{file.note}</div>
         ) : (

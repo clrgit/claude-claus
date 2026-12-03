@@ -4,6 +4,7 @@ import { actions, diffKey, useStore, useTranscript, type ChangedFile } from '../
 import type { Block } from '../transcript';
 import { DiffView, hunksFromStrings, type DiffNav } from './DiffView';
 import { Splitter, usePaneSize } from './Splitter';
+import { ImageDiff } from './git/ui';
 
 const FULL = Number.MAX_SAFE_INTEGER;
 const STATUS_LETTER: Record<ChangedFile['status'], string> = { added: 'A', modified: 'M', deleted: 'D', renamed: 'R' };
@@ -180,7 +181,7 @@ function FileDiffPane({ sessionId, file, base, full, setFull }: { sessionId: str
   }, [sessionId, file.path, base, changes]);
 
   const hunks = useMemo(() => {
-    if (!diff || diff.note) return null;
+    if (!diff || diff.note || (diff.image && diff.original === null && diff.current === null)) return null;
     return hunksFromStrings(file.path, diff.original ?? '', diff.current ?? '', full ? FULL : 3);
   }, [diff, file.path, full]);
 
@@ -231,6 +232,8 @@ function FileDiffPane({ sessionId, file, base, full, setFull }: { sessionId: str
           <div className="dim small">Loading…</div>
         ) : diff.note ? (
           <div className="dim">{diff.note}</div>
+        ) : diff.image ? (
+          <ImageDiff data={diff} />
         ) : diff.current === null ? (
           <div className="dim small deleted-note">File was deleted.</div>
         ) : diff.original === null ? (

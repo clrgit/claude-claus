@@ -435,6 +435,38 @@ async function blob(root: string, spec: string): Promise<{ text: string | null; 
   return { text: c.stdout };
 }
 
+// Images are shown as pictures in the diff views (sent as data URLs).
+const IMAGE_TYPES: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  avif: 'image/avif',
+  bmp: 'image/bmp',
+  ico: 'image/x-icon',
+  svg: 'image/svg+xml',
+};
+export const imageType = (file: string) => IMAGE_TYPES[file.split('.').pop()?.toLowerCase() ?? ''] as string | undefined;
+const dataUrl = (mime: string, buf: Buffer) => `data:${mime};base64,${buf.toString('base64')}`;
+
+/** A blob as a data URL; null when absent or too large. */
+function blobImage(root: string, spec: string, mime: string): Promise<string | null> {
+  return new Promise((resolve) =>
+    execFile('git', ['cat-file', 'blob', spec], { cwd: root, env: ENV, maxBuffer: MAX_FILE + 1, encoding: 'buffer' }, (err, stdout) =>
+      resolve(err || stdout.length > MAX_FILE ? null : dataUrl(mime, stdout)),
+    ),
+  );
+}
+
+function worktreeImage(root: string, file: string, mime: string): string | null {
+  const p = path.join(root, file);
+  if (!existsSync(p)) return null;
+  const st = statSync(p);
+  if (!st.isFile() || st.size > MAX_FILE) return null;
+  return dataUrl(mime, readFileSync(p));
+}
+
 async function worktreeFile(root: string, file: string): Promise<{ text: string | null; note?: string }> {
   const p = path.join(root, file);
   if (!existsSync(p)) return { text: null };
@@ -522,27 +554,45 @@ async function snapshotChanges(root: string, base: string) {
 export async function fileVersions(root: string, path: string, mode: 'worktree' | 'staged' | 'all' | 'commit' | 'base', sha?: string, oldPath?: string) {
   let a: { text: string | null; note?: string };
   let b: { text: string | null; note?: string };
+  // Where each side comes from: a blob spec, the working tree ('wt'), or nothing.
+  let aSpec: string | null = null;
+  let bSpec: string | 'wt' | null = 'wt';
   if (mode === 'base') {
     // <sha> → working tree (used by the Changes tab)
     if (sha) assertRef(sha);
-    a = sha ? await blob(root, `${sha}:${oldPath ?? path}`) : { text: null };
+    aSpec = sha ? `${sha}:${oldPath ?? path}` : null;
+    a = aSpec ? await blob(root, aSpec) : { text: null };
     b = await worktreeFile(root, path);
   } else if (mode === 'commit') {
     const parent = (await raw(root, ['rev-parse', '-q', '--verify', `${sha}^`])).stdout.trim();
-    a = parent ? await blob(root, `${parent}:${oldPath ?? path}`) : { text: null };
-    b = await blob(root, `${sha}:${path}`);
+    aSpec = parent ? `${parent}:${oldPath ?? path}` : null;
+    a = aSpec ? await blob(root, aSpec) : { text: null };
+    bSpec = `${sha}:${path}`;
+    b = await blob(root, bSpec);
   } else if (mode === 'staged') {
-    a = await blob(root, `HEAD:${oldPath ?? path}`);
-    b = await blob(root, `:${path}`);
+    aSpec = `HEAD:${oldPath ?? path}`;
+    a = await blob(root, aSpec);
+    bSpec = `:${path}`;
+    b = await blob(root, bSpec);
   } else if (mode === 'worktree') {
-    a = await blob(root, `:${path}`);
-    if (a.text === null && !a.note) a = await blob(root, `HEAD:${path}`);
+    aSpec = `:${path}`;
+    a = await blob(root, aSpec);
+    if (a.text === null && !a.note) a = await blob(root, (aSpec = `HEAD:${path}`));
     b = await worktreeFile(root, path);
   } else {
-    a = await blob(root, `HEAD:${oldPath ?? path}`);
+    aSpec = `HEAD:${oldPath ?? path}`;
+    a = await blob(root, aSpec);
     b = await worktreeFile(root, path);
   }
-  return { path, original: a.text, current: b.text, note: a.note ?? b.note };
+  const mime = imageType(path);
+  if (!mime) return { path, original: a.text, current: b.text, note: a.note ?? b.note };
+  const [originalImage, currentImage] = await Promise.all([
+    aSpec ? blobImage(root, aSpec, mime) : null,
+    bSpec === 'wt' ? worktreeImage(root, path, mime) : bSpec ? blobImage(root, bSpec, mime) : null,
+  ]);
+  // A raster image has no text to diff: the pictures replace the "Binary file" note.
+  const note = (a.note ?? b.note) === 'Binary file' ? undefined : (a.note ?? b.note);
+  return { path, original: a.text, current: b.text, note, image: true, originalImage, currentImage };
 }
 
 // --- Changes since a commit (Changes tab) --------------------------------------------
