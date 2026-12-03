@@ -102,7 +102,8 @@ export type UIEvent =
     }
   | { type: 'permission_resolved'; requestId: string; behavior: 'allow' | 'deny' }
   | { type: 'ui_error'; message: string }
-  | { type: 'ui_notice'; message: string };
+  | { type: 'ui_notice'; message: string }
+  | { type: 'ui_clear' };
 
 export interface PermissionDecision {
   behavior: 'allow' | 'deny';
@@ -372,16 +373,21 @@ export class Session extends EventEmitter {
 
   /**
    * Replace the Claude session by a new one that starts from the task files (or,
-   * outside a task, from nothing). The transcript in the UI is kept, with a divider.
+   * outside a task, from nothing). The transcript in the UI is kept, with a divider,
+   * unless `clear` (/clear): then it is emptied, as in the CLI.
    */
-  fresh(reason = 'started by you') {
+  fresh(reason = 'started by you', { clear = false }: { clear?: boolean } = {}) {
     for (const [id] of this.pending) this.resolvePermission(id, { behavior: 'deny', message: 'Session replaced' });
+    if (clear) {
+      this.events = [];
+      this.emit('event', { type: 'ui_clear' }); // live only: nothing to replay
+    }
     this.input.close();
     this.q?.close();
     this.input = new InputQueue();
     this.meta.sdkSessionId = null;
     this.meta.lastActivity = Date.now();
-    this.notice(`New session (${reason})${this.meta.task ? `: it starts from tasks/${this.meta.task}/` : ''}`);
+    if (!clear || this.meta.task) this.notice(`New session (${reason})${this.meta.task ? `: it starts from tasks/${this.meta.task}/` : ''}`);
     this.start();
     this.emit('meta');
   }

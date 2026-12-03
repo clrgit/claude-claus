@@ -622,7 +622,7 @@ wss.on('connection', async (ws) => {
           s?.send(String(msg.text ?? ''), Array.isArray(msg.images) ? msg.images : []);
           break;
         case 'fresh':
-          s?.fresh();
+          s?.fresh(msg.clear ? 'cleared by you' : undefined, { clear: !!msg.clear });
           break;
         case 'taskSettings':
           if (s?.meta.task) send(ws, { t: 'taskSettings', id: s.meta.id, settings: describeTaskSettings(s.meta.cwd, s.meta.task) });

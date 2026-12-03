@@ -84,6 +84,14 @@ export class Transcript {
 
   private applyInner(ev: any) {
     switch (ev.type) {
+      case 'ui_clear': // /clear: start over, as in the CLI
+        this.blocks = [];
+        this.partial = [];
+        this.permissions = [];
+        this.tools.clear();
+        this.sawInit = false;
+        break;
+
       case 'ui_user':
         this.blocks.push({ kind: 'user', key: this.key(), content: ev.content });
         break;

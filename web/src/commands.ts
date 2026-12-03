@@ -24,9 +24,9 @@ export const UI_COMMANDS: SlashCommand[] = [
   {
     name: 'clear',
     aliases: ['reset', 'new'],
-    help: 'Start a fresh conversation (this one stays above, and in claude --resume)',
+    help: 'Clear the conversation and start a fresh one (it stays in claude --resume)',
     source: 'ui',
-    run: (_a, s) => actions.fresh(s.id),
+    run: (_a, s) => actions.fresh(s.id, true),
   },
   {
     name: 'model',

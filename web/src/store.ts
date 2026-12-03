@@ -682,9 +682,9 @@ export const actions = {
   saveTaskSettings(id: string, scope: 'task' | 'project', values: Record<string, string | number | null>, restart: boolean) {
     wsSend({ t: 'saveTaskSettings', id, scope, values, restart });
   },
-  /** Replace the Claude session by a new one (a task session starts from its task files). */
-  fresh(id: string) {
-    wsSend({ t: 'fresh', id });
+  /** Replace the Claude session by a new one (a task session starts from its task files); `clear` also empties the transcript (/clear). */
+  fresh(id: string, clear = false) {
+    wsSend({ t: 'fresh', id, clear });
   },
   interrupt(id: string) {
     wsSend({ t: 'interrupt', id });

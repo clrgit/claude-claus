@@ -38,6 +38,18 @@ npm run rpm               # → claude-claus-0.5.0-1.x86_64.rpm in the repositor
 
 Not a bare `qrpm` in the repository: qrpm packs the whole folder it runs in into the source tarball, `node_modules` included (over a gigabyte), and hides rpmbuild's output, so it seems to hang. `npm run rpm` (`scripts/rpm.sh`) builds `dist/` (`npm run dist`: the server bundled into one file with esbuild, the UI, the rules for task sessions and the command), copies just the files `packaging/qrpm.yml` lists into a staging folder and runs qrpm there: a 1 MB rpm in seconds. Every installed file is listed in `packaging/qrpm.yml`; `npm run dist` stops when that list and `dist/` differ, or when the versions in `packaging/qrpm.yml` and `package.json` differ: raise both together. License: MIT.
 
+To try changes from the repository on a machine that runs the rpm: the service runs the copy in `/usr/share/claus`, so edits change nothing until a new rpm is installed.
+
+```bash
+npm run rpm                                                # rebuild with your changes
+sudo dnf reinstall ./claude-claus-0.5.0-1.x86_64.rpm      # same version and release: install would say "already installed"
+systemctl --user restart claus                             # open sessions are resumed
+```
+
+Then reload the browser tab for the new UI. An rpm for anyone else needs a higher `release` (or version) in `packaging/qrpm.yml`, so dnf sees it as an update.
+
+Full instructions (prerequisites, checking the rpm, releasing a version, troubleshooting): [docs/building-rpm.md](docs/building-rpm.md).
+
 ## Install from the repository (always running)
 
 ```bash
